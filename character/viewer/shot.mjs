@@ -1,0 +1,12 @@
+import { createRequire } from 'module';
+const { chromium } = createRequire('/')('playwright');
+const [, , query = '', out = 'shot.png', w = '1600', h = '900'] = process.argv;
+const b = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const p = await b.newPage({ viewport: { width: +w, height: +h }, deviceScaleFactor: 1 });
+p.on('console', (m) => { if (m.type() === 'error') console.log('ERR', m.text()); });
+p.on('pageerror', (e) => console.log('PAGEERR', e.message));
+await p.goto('http://127.0.0.1:5173/?' + query);
+await p.waitForFunction('window.__ready === true', null, { timeout: 60000 });
+await p.waitForTimeout(600);
+await p.screenshot({ path: out });
+await b.close();

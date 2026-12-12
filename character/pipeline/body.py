@@ -1,0 +1,514 @@
+"""Body parts, clothing and props. Every piece is its own mesh object."""
+import bpy
+import bmesh
+import numpy as np
+from sdf import *
+from meshing import *
+from skeleton import *
+import decals
+
+SH, EL, WR = J["shoulder"], J["elbow"], J["wrist"]
+ARM_DIR = (EL - SH) / np.linalg.norm(EL - SH)
+FORE_DIR = (WR - EL) / np.linalg.norm(WR - EL)
+ARM_OUT = V(0.7071, 0, 0.7071)
+
+C_JACKET, C_JACKET_D = srgb("#3A2C1E"), srgb("#231A14")
+C_PANTS, C_PANTS_D = srgb("#6E8F66"), srgb("#4C6B4E")
+C_SHIRT = srgb("#F1EDE2")
+C_FUR, C_FUR_Y = srgb("#F0791C"), srgb("#F6B21E")
+NAVY = srgb("#1C1136")
+
+
+def torso_sdf(p):
+    q = mirror_x(p)
+    d = ellipsoid(q, V(0, 0.02, 1.34), (0.178, 0.118, 0.17))
+    d = smin(d, capsule(q, V(0, 0.02, 1.452), V(0.165, 0.02, 1.452), 0.072), 0.05)
+    d = smin(d, ellipsoid(q, V(0, 0.015, 1.13), (0.142, 0.102, 0.13)), 0.06)
+    d = smin(d, ellipsoid(q, V(0, 0.02, 0.99), (0.165, 0.115, 0.11)), 0.06)
+    d = smin(d, round_cone(q, V(0, 0.03, 1.44), V(0, 0.025, 1.56), 0.115, 0.085), 0.05)
+    return d
+
+
+def upperarm_sdf(q):
+    d = round_cone(q, SH, EL, 0.068, 0.052)
+    return smin(d, sphere(q, SH + V(0.01, 0, 0.005), 0.078), 0.03)
+
+
+def forearm_sdf(q, r1=0.052, r2=0.036):
+    d = round_cone(q, EL, WR, r1, r2)
+    mid = EL + (WR - EL) * 0.3
+    return smin(d, ellipsoid(q, mid, (0.058, 0.05, 0.058)) + (0.052 - r1) * 0.5, 0.03)
+
+
+def hand_sdf(q, fat=0.0):
+    """q is mirrored to the left side."""
+    W, f, n = WR, ARM_F, PALM_N
+    R = np.stack([np.cross(f, n) * -1, f, n], 1)  # columns: side, fwd, normal
+    palm_c = W + f * 0.05
+    d = box(q, palm_c, V(0.042 + fat, 0.048 + fat, 0.017 + fat * 0.8), 0.014 + fat * 0.5, R)
+    d = smin(d, capsule(q, W - f * 0.02, W + f * 0.01, 0.034 + fat), 0.02)
+    for nm, (a, b, c) in hand_pts(1).items():
+        r = (0.0125 if nm != "thumb" else 0.014) + fat
+        d = smin(d, round_cone(q, a - f * 0.01 if nm != "thumb" else a, b, r, r * 0.95), 0.012)
+        d = smin(d, round_cone(q, b, c, r * 0.95, r * 0.82), 0.006)
+    return d
+
+
+# ---------------- right arm (bare fur + glove) ----------------
+def arm_r_sdf(p):
+    q = mirror_x(p)
+    d = smin(forearm_sdf(q), hand_sdf(q), 0.02)
+    t = (q - EL) @ FORE_DIR
+    return smax(d, -(t + 0.045), 0.01)
+
+
+def arm_r_color(p, n):
+    q = mirror_x(p)
+    t = (q - EL) @ FORE_DIR
+    L = np.linalg.norm(WR - EL)
+    col = np.tile(C_FUR, (len(p), 1))
+    k = np.clip(t / L, 0, 1)[:, None]
+    col = col * (1 - k) + C_FUR_Y * k
+    s = np.sin(t * 95 + noise3(p, 16, 3) * 1.6)
+    outer = (q - EL - np.outer(t, FORE_DIR)) @ ARM_OUT
+    col[(s > 0.55) & (outer > -0.01) & (t < L - 0.02)] = NAVY
+    h = (q - WR) @ ARM_F
+    glove = (h > -0.035) & (h < 0.098 + 0.004 * np.sin(q[:, 1] * 300))
+    col[glove] = srgb("#5B4A4A")
+    col[glove & (np.abs(h + 0.02) < 0.012)] = srgb("#2B2228")
+    col[glove & ((q - WR) @ PALM_N < -0.012) & (np.abs(h - 0.05) < 0.028) & (np.abs(q[:, 1]) < 0.03)] = srgb("#8A6F5E")
+    col[h >= 0.1] = C_FUR_Y
+    col[(h >= 0.165) & (((q - WR) @ PALM_N) < 0.0)] = srgb("#2B2228")  # claws hint
+    return col
+
+
+def wraps_sdf(p):
+    q = mirror_x(p)
+    t = (q - EL) @ FORE_DIR
+    d = forearm_sdf(q) - 0.007 - 0.002 * np.sin(t * 260 + 6 * np.arctan2(q[:, 1] - EL[1], (q - EL) @ ARM_OUT))
+    d = smax(d, -(t - 0.015), 0.004)
+    d = smax(d, t - 0.135, 0.004)
+    band = smax(smax(forearm_sdf(q) - 0.008, -(t - 0.15), 0.003), t - 0.178, 0.003)
+    return np.minimum(d, band)
+
+
+def wraps_color(p, n):
+    q = mirror_x(p)
+    t = (q - EL) @ FORE_DIR
+    col = np.tile(srgb("#C8BE9A"), (len(p), 1))
+    ang = np.arctan2(q[:, 1] - EL[1], (q - EL) @ ARM_OUT)
+    col[np.sin(t * 260 + 6 * ang) < -0.8] = srgb("#8F8468")
+    col[t > 0.143] = srgb("#D4F03A")
+    return col
+
+
+# ---------------- gauntlet (left) ----------------
+GAUNT_PLATES = []
+
+
+def gauntlet_sdf(p):
+    q = p
+    t = (q - EL) @ FORE_DIR
+    d = smin(forearm_sdf(q, 0.064, 0.05), hand_sdf(q, 0.007), 0.02)
+    d = smax(d, -(t - 0.01), 0.008)
+    # flared cuff near elbow
+    cuff = smax(smax(round_cone(q, EL, WR, 0.078, 0.06), -(t - 0.0), 0.006), t - 0.085, 0.006)
+    d = smin(d, cuff, 0.008)
+    # wrist ring
+    ring = smax(round_cone(q, EL, WR, 0.062, 0.058), np.abs(t - 0.235) - 0.018, 0.005)
+    d = smin(d, ring, 0.006)
+    # knuckle guard + back-of-hand plate
+    f, n = ARM_F, PALM_N
+    R = np.stack([-np.cross(f, n), f, n], 1)
+    d = smin(d, box(q, WR + f * 0.05 - n * 0.026, V(0.044, 0.04, 0.008), 0.006, R), 0.006)
+    d = smin(d, box(q, WR + f * 0.098 - n * 0.022, V(0.05, 0.014, 0.012), 0.008, R), 0.006)
+    for nm, (a, b, c) in hand_pts(1).items():
+        if nm == "thumb":
+            continue
+        d = smin(d, box(q, (a + b) / 2 - n * 0.017 + f * 0.006, V(0.012, 0.017, 0.006), 0.004, R), 0.004)
+        d = smin(d, box(q, (b + c) / 2 - n * 0.015, V(0.011, 0.012, 0.005), 0.004, R), 0.004)
+    return d
+
+
+def gauntlet_color(p, n):
+    q = p
+    t = (q - EL) @ FORE_DIR
+    red, org, yel, grey, dark = srgb("#E2472A"), srgb("#F07A1C"), srgb("#F6BE2A"), srgb("#B9AFA6"), srgb("#2A1B2A")
+    col = np.tile(red, (len(p), 1))
+    k = np.clip((0.2 - t) / 0.2, 0, 1)[:, None]
+    col = col * (1 - k) + (org * (1 - k) + yel * k) * k
+    col[(t < 0.09)] = yel * 0.5 + org * 0.5
+    col[(t < 0.09) & (np.abs(t - 0.045) < 0.006)] = dark
+    col[np.abs(t - 0.235) < 0.02] = dark
+    back = (q - WR) @ PALM_N
+    h = (q - WR) @ ARM_F
+    plate = (back < -0.027) & (h > 0.008) & (h < 0.092)
+    col[plate] = grey
+    col[plate & (np.abs(np.sin((h + q[:, 1]) * 110)) < 0.22)] = dark
+    col[(back < -0.024) & (h > 0.088) & (h < 0.114)] = org
+    fing = h > 0.118
+    col[fing & (back < -0.0165)] = org
+    for nm, (a, b, c) in hand_pts(1).items():
+        col[length(q - b) < 0.0125] = dark
+        col[length(q - a) < 0.012] = dark
+    col[(back > 0.012) & (h > 0.0) & (h < 0.1)] = dark
+    return col
+
+
+def gem_objects():
+    """Emissive knuckle gems + wrist dial lens. Returns [(object, bone)]"""
+    out = []
+    glow = image_material("M_Gem", color=lin("#C8F23C"), rough=0.2, emission=lin("#B6F23C"))
+    lens = image_material("M_Lens", color=lin("#7A3CC8"), rough=0.2, emission=lin("#8A3CE0"))
+    dark = image_material("M_Dial", color=lin("#1E1422"), rough=0.4)
+    n, f = PALM_N, ARM_F
+    R = np.stack([-np.cross(f, n), f, n], 1)
+    for i, nm in enumerate(FINGERS):
+        a, b, c = hand_pts(1)[nm]
+        ctr = a - n * 0.026 + f * 0.004
+        ob = sdf_object("Gem_" + nm, lambda p, ctr=ctr: ellipsoid(p, ctr, (0.0125, 0.017, 0.008), R), (ctr - 0.03, ctr + 0.03), 0.0015, tris=500, smooth_iters=1)
+        ob.data.materials.append(glow)
+        out.append((ob, "hand.L"))
+    # wrist dial on the outer/back side of the forearm
+    dc = EL + FORE_DIR * 0.235 + ARM_OUT * 0.058 + V(0, 0.012, 0)
+    ob = sdf_object("Dial", lambda p: cylinder(p, dc - ARM_OUT * 0.02, dc + ARM_OUT * 0.014, 0.036, 0.006), (dc - 0.06, dc + 0.06), 0.002, tris=1500, smooth_iters=1)
+    ob.data.materials.append(dark)
+    out.append((ob, "forearm.L"))
+    lc = dc + ARM_OUT * 0.012
+    ob = sdf_object("DialLens", lambda p: ellipsoid(p, lc, (0.022, 0.022, 0.008), np.stack([V(0, 1, 0), np.cross(ARM_OUT, V(0, 1, 0)), ARM_OUT], 1)), (lc - 0.04, lc + 0.04), 0.0015, tris=600, smooth_iters=1)
+    ob.data.materials.append(lens)
+    out.append((ob, "forearm.L"))
+    return out
+
+
+# ---------------- shirt / jacket ----------------
+def shirt_sdf(p):
+    d = torso_sdf(p) + 0.012 - 0.018 * np.clip((1.13 - p[:, 2]) / 0.06, 0, 1)
+    d = smax(d, p[:, 2] - 1.49, 0.012)
+    d = smax(d, np.abs(p[:, 0]) - 0.135 - 0.4 * np.clip(1.25 - p[:, 2], 0, 1), 0.02)   # nothing under the sleeves
+    d = smax(d, 0.985 - p[:, 2] + 0.012 * np.sin(p[:, 0] * 60) * np.cos(p[:, 1] * 50), 0.006)
+    return d
+
+
+def shirt_color(p, n):
+    col = np.tile(C_SHIRT, (len(p), 1))
+    fold = noise3(p * V(1, 1, 0.35), 30, 4)
+    col[fold > 0.45] = srgb("#D8D2C4")
+    col[p[:, 2] < 1.0] = srgb("#CFC8BA")
+    return col
+
+
+def _jacket_field(p):
+    """Signed distance to the jacket's mid-surface (positive outside)."""
+    q = mirror_x(p)
+    z, y = p[:, 2], p[:, 1]
+    base = smin(torso_sdf(p), upperarm_sdf(q), 0.035)
+    flare = np.clip((1.26 - z) / 0.17, 0, 1) ** 1.5
+    off = 0.026 + flare * (0.034 * np.clip(y / 0.06, 0.25, 1.0))
+    off = off + 0.003 * noise3(p * V(1, 1, 0.5), 22, 9)                 # cloth folds
+    return base, off
+
+
+def jacket_sdf(p):
+    q = mirror_x(p)
+    z, y = p[:, 2], p[:, 1]
+    base, off = _jacket_field(p)
+    d = np.abs(base - off) - 0.0065
+    d = smax(d, 1.092 + 0.012 * np.sin(q[:, 0] * 30) - z, 0.008)        # cropped hem
+    t = (q - SH) @ ARM_DIR
+    d = smax(d, t - 0.275, 0.006)                                       # sleeve end (rolled above elbow)
+    roll = smax(np.abs(upperarm_sdf(q) - 0.03) - 0.012, np.abs(t - 0.255) - 0.024, 0.008)
+    d = smin(d, roll, 0.008)
+    d = smax(d, -round_cone(p, V(0, 0.028, 1.42), V(0, 0.02, 1.62), 0.098, 0.105), 0.01)   # neck hole
+    hw = 0.03 + 0.32 * np.clip(z - 1.22, 0, 1)                           # open front, lapel V
+    gap = np.maximum(np.abs(p[:, 0]) - hw, y + 0.0)
+    d = smax(d, -gap, 0.01)
+    # stand collar
+    col = np.abs(round_cone(p, V(0, 0.03, 1.47), V(0, 0.03, 1.56), 0.118, 0.128)) - 0.007
+    col = smax(col, np.abs(z - 1.525 - 0.03 * np.clip(y / 0.1, -1, 1)) - 0.035, 0.008)
+    col = smax(col, -np.maximum(np.abs(p[:, 0]) - 0.075, y + 0.02), 0.01)
+    d = smin(d, col, 0.012)
+    # waistband
+    wb = smax(np.abs(base - off) - 0.0095, np.abs(z - 1.112) - 0.018, 0.006)
+    wb = smax(wb, -gap, 0.008)
+    d = smin(d, wb, 0.006)
+    return d
+
+
+_BACK = _SLEEVE = None
+
+
+def jacket_color(p, n):
+    global _BACK, _SLEEVE
+    if _BACK is None:
+        _BACK, _SLEEVE = decals.back_panel(), decals.sleeve_strip()
+    q = mirror_x(p)
+    x, y, z = p[:, 0], p[:, 1], p[:, 2]
+    col = np.tile(C_JACKET, (len(p), 1))
+    shade = noise3(p * V(1, 1, 0.5), 22, 9)
+    col[shade > 0.55] = srgb("#46362A")
+    col[shade < -0.6] = C_JACKET_D
+    t = (q - SH) @ ARM_DIR
+    col[(z < 1.132)] = C_JACKET_D                                        # waistband
+    col[(np.abs(t - 0.255) < 0.026) & (q[:, 0] > 0.3)] = srgb("#5A4630") # rolled cuff
+    seam = (np.abs(q[:, 0] - 0.165) < 0.004) & (y > 0.05) & (z < 1.42)
+    col[seam] = C_JACKET_D
+    # back panel
+    back = (n[:, 1] > 0.25) & (np.abs(x) < 0.16)
+    rgba = decals.sample(_BACK, (0.15 - x) / 0.30, (z - 1.105) / 0.42)
+    rgba[~back, 3] = 0
+    col = decals.composite(col, rgba)
+    # left sleeve patches (outer face of left upper arm)
+    left = (x > 0.14) & ((n @ ARM_OUT) > 0.2)
+    rgba = decals.sample(_SLEEVE, ((y - 0.027) + 0.062) / 0.124, 1.0 - (t + 0.03) / 0.29)
+    rgba[~left, 3] = 0
+    col = decals.composite(col, rgba)
+    # collar lining + snaps
+    col[(z > 1.5) & (length(p[:, :2] - V(0, 0.03)) < 0.118)] = srgb("#6A5230")
+    for zz in (1.14, 1.2, 1.26):
+        col[(length(np.stack([q[:, 0] - 0.05 - 0.32 * max(zz - 1.22, 0), z - zz], -1)) < 0.008) & (y < -0.06)] = srgb("#E0B23C")
+    return col
+
+
+# ---------------- pants / belt / boots ----------------
+HIP, KN, AN = J["hip"], J["knee"], J["ankle"]
+
+
+def pants_sdf(p):
+    q = mirror_x(p)
+    z = p[:, 2]
+    d = ellipsoid(q, V(0, 0.02, 0.995), (0.172, 0.126, 0.125))
+    d = smin(d, round_cone(q, HIP + V(0.008, 0, 0), KN, 0.108, 0.086), 0.04)
+    d = smin(d, round_cone(q, KN, AN + V(0, 0, 0.1), 0.084, 0.08), 0.03)
+    d = smin(d, box(q, V(0.215, 0.0, 0.70), V(0.02, 0.068, 0.085), 0.012, rot_matrix(0, 2.5, 0)), 0.012)   # cargo pocket
+    d = smin(d, box(q, V(0.222, 0.0, 0.765), V(0.014, 0.072, 0.03), 0.01, rot_matrix(0, 2.5, 0)), 0.006)   # flap
+    d = d - 0.004 * noise3(p * V(1, 1, 0.45), 26, 2) - 0.004 * np.exp(-((z - 0.5) / 0.08) ** 2) * np.sin(z * 150)
+    d = smax(d, z - 1.072, 0.008)
+    d = smax(d, 0.215 - z, 0.01)
+    return d
+
+
+def pants_color(p, n):
+    q = mirror_x(p)
+    z = p[:, 2]
+    col = np.tile(C_PANTS, (len(p), 1))
+    fold = noise3(p * V(1, 1, 0.45), 26, 2)
+    col[fold < -0.55] = C_PANTS_D
+    col[fold > 0.7] = srgb("#7E9E72")
+    pocket = (q[:, 0] > 0.2) & (np.abs(q[:, 1]) < 0.07) & (z > 0.61) & (z < 0.8)
+    edge = pocket & ((np.abs(np.abs(q[:, 1]) - 0.064) < 0.004) | (np.abs(z - 0.735) < 0.004) | (np.abs(z - 0.618) < 0.004))
+    col[edge] = srgb("#33482F")
+    col[(np.abs(q[:, 0] - 0.0) < 0.003) & (z > 0.9)] = srgb("#33482F")      # fly/centre seam
+    col[(np.abs(z - 0.25) < 0.03)] = C_PANTS_D
+    col[(length(np.stack([q[:, 1], z - 0.775], -1)) < 0.009) & (q[:, 0] > 0.2)] = srgb("#E0B23C")
+    return col
+
+
+def belt_sdf(p):
+    z = p[:, 2]
+    band = np.abs(ellipsoid(p, V(0, 0.02, 1.055), (0.168, 0.124, 0.3))) - 0.007
+    d = smax(band, np.abs(z - 1.052) - 0.024, 0.005)
+    d = smin(d, box(p, V(0, -0.108, 1.052), V(0.036, 0.012, 0.03), 0.006), 0.004)       # buckle
+    strap = smax(np.abs(ellipsoid(p, V(0, 0.02, 1.02), (0.176, 0.132, 0.3))) - 0.004, np.abs(z - 1.018 + 0.05 * p[:, 0]) - 0.011, 0.003)
+    return np.minimum(d, strap)
+
+
+def belt_color(p, n):
+    z = p[:, 2]
+    ang = np.arctan2(p[:, 0], -(p[:, 1] - 0.02))
+    col = np.tile(srgb("#EDE8DC"), (len(p), 1))
+    chk = (np.floor(ang * 14) + np.floor((z - 1.03) / 0.0115)) % 2 == 0
+    col[chk] = srgb("#2A2030")
+    col[np.abs(z - 1.052) > 0.019] = srgb("#2A2030")
+    strap = np.abs(z - 1.018 + 0.05 * p[:, 0]) < 0.013
+    outer = ellipsoid(p, V(0, 0.02, 1.02), (0.176, 0.132, 0.3)) > -0.006
+    col[strap & outer & (z < 1.035 + 0.0)] = srgb("#D8402E")
+    bk = box(p, V(0, -0.108, 1.052), V(0.036, 0.012, 0.03), 0.006) < 0.002
+    col[bk] = srgb("#E0B23C")
+    return col
+
+
+def boots_sdf(p):
+    q = mirror_x(p)
+    d = round_cone(q, AN + V(0, 0, 0.17), AN + V(0, 0.005, -0.03), 0.09, 0.074)
+    d = smin(d, ellipsoid(q, V(0.118, -0.065, 0.068), (0.068, 0.15, 0.062)), 0.03)
+    d = smin(d, ellipsoid(q, V(0.118, -0.165, 0.062), (0.064, 0.06, 0.056)), 0.02)       # toe cap
+    sole = box(q, V(0.118, -0.06, 0.016), V(0.074, 0.165, 0.018), 0.012)
+    d = smin(d, sole, 0.008)
+    d = smin(d, smax(np.abs(round_cone(q, AN + V(0, 0, 0.17), AN, 0.094, 0.08)) - 0.006, np.abs(p[:, 2] - 0.27) - 0.018, 0.005), 0.006)
+    d = smax(d, -p[:, 2], 0.004)
+    d = smax(d, p[:, 2] - 0.295, 0.006)
+    return d
+
+
+def boots_color(p, n):
+    q = mirror_x(p)
+    z = p[:, 2]
+    col = np.tile(srgb("#3B2A2E"), (len(p), 1))
+    col[z < 0.036] = srgb("#E9E2D0")
+    col[(z < 0.036) & (np.sin(q[:, 1] * 160) > 0.5)] = srgb("#BDB6A6")
+    col[(q[:, 1] < -0.15) & (z > 0.036)] = srgb("#231A1E")
+    col[np.abs(z - 0.27) < 0.02] = srgb("#D8402E")
+    lace = (np.abs(q[:, 0] - 0.118) < 0.03) & (q[:, 1] < -0.02) & (z > 0.09) & (np.sin(z * 190) > 0.55)
+    col[lace] = srgb("#E9E2D0")
+    return col
+
+
+# ---------------- hanging props ----------------
+def canisters_sdf(p):
+    d = np.full(len(p), 1e3)
+    for i, c in enumerate((V(-0.148, -0.092, 0.935), V(-0.196, -0.066, 0.93))):
+        R = rot_matrix(0, 0, -28)
+        b = box(p, c, V(0.023, 0.02, 0.062), 0.008, R)
+        b = smin(b, box(p, c + V(0, 0, 0.068), V(0.016, 0.014, 0.012), 0.005, R), 0.004)
+        b = smin(b, capsule(p, c + V(0, 0, 0.075), c + V(0.004, 0.012, 0.12), 0.0045), 0.003)   # clip strap
+        d = np.minimum(d, b)
+    return d
+
+
+def canisters_color(p, n):
+    z = p[:, 2]
+    k = np.clip((z - 0.875) / 0.12, 0, 1)[:, None]
+    a = srgb("#F6C62A") * (1 - k) + srgb("#F0661C") * k
+    b = srgb("#F06AB4") * (1 - k) + srgb("#B23CC8") * k
+    first = (p[:, 0] > -0.172 + (p[:, 1] + 0.079) * 0.4)
+    col = np.where(first[:, None], a, b)
+    col[np.abs(z - 0.935) < 0.022] = srgb("#2A1B2A")
+    col[(np.abs(z - 0.935) < 0.016) & (np.sin(p[:, 0] * 520 + p[:, 1] * 300) > 0.2)] = srgb("#E9E2D0")
+    col[z > 0.992] = srgb("#2A1B2A")
+    return col
+
+
+def charm_sdf(p):
+    a, b = V(0.174, -0.066, 0.99), V(0.186, -0.078, 0.80)
+    d = round_cone(p, a, b, 0.012, 0.014)
+    for e, sg in ((a, 1), (b, -1)):
+        for o in (V(0.012, 0.006, 0), V(-0.012, -0.006, 0)):
+            d = smin(d, sphere(p, e + o + V(0, 0, 0.004 * sg), 0.0165), 0.01)
+    d = smin(d, capsule(p, a + V(0, 0, 0.01), V(0.17, -0.06, 1.035), 0.004), 0.004)
+    return d
+
+
+def strap_sdf(p):
+    return box(p, V(-0.062, 0.137, 0.94), V(0.016, 0.004, 0.085), 0.003, rot_matrix(-6, 0, 0))
+
+
+def bat_sdf(p):
+    pc = palm_center(-1)
+    a = pc - SIDE * BAT_KNOB
+    ax = SIDE
+    P = lambda t: a + ax * t
+    d = ellipsoid(p, P(0.012), (0.027, 0.014, 0.027))
+    d = smin(d, capsule(p, P(0.0), P(0.3), 0.0145), 0.01)
+    d = smin(d, round_cone(p, P(0.3), P(0.62), 0.0145, 0.034), 0.02)
+    d = smin(d, round_cone(p, P(0.62), P(BAT_LEN - 0.034), 0.034, 0.033), 0.01)
+    t = (p - a) @ ax
+    wrap = smax(capsule(p, P(0.03), P(0.26), 0.0165 + 0.0), np.abs(t - 0.145) - 0.115, 0.002)
+    wrap = wrap - 0.0012 * np.sin(t * 420)
+    d = np.minimum(d, wrap)
+    cord = smax(round_cone(p, P(0.3), P(0.62), 0.0165, 0.036), np.abs(t - 0.6) - 0.022, 0.002) - 0.001 * np.sin(t * 900)
+    return np.minimum(d, cord)
+
+
+def bat_color(p, n):
+    a = palm_center(-1) - SIDE * BAT_KNOB
+    t = (p - a) @ SIDE
+    col = np.tile(srgb("#B9773A"), (len(p), 1))
+    grain = np.sin(p[:, 0] * 420 + 3 * np.sin(t * 22))
+    col[grain > 0.82] = srgb("#8E5527")
+    col[t > BAT_LEN - 0.06] = srgb("#DDB98C")
+    w = (t > 0.03) & (t < 0.26)
+    col[w] = srgb("#3A2A32")
+    col[w & (np.sin(t * 420) > 0.6)] = srgb("#5B4650")
+    col[t < 0.028] = srgb("#5A3418")
+    c = np.abs(t - 0.6) < 0.023
+    col[c] = srgb("#EFEADC")
+    col[c & (np.sin(t * 900) < -0.5)] = srgb("#B9B2A2")
+    return col
+
+
+def cable_object():
+    """Tube skinned 1:1 to the cable chain. Returns (object, weights dict)."""
+    rings, seg_n, R = CABLE_N * 3, 8, 0.0062
+    ax = CABLE_DIR
+    u = np.cross(ax, V(0, 0, 1))
+    u /= np.linalg.norm(u)
+    v = np.cross(ax, u)
+    verts, faces, wts = [], [], []
+    for i in range(rings + 1):
+        t = i / rings
+        c = CABLE_START + ax * CABLE_LEN * t
+        f = t * CABLE_N - 0.5
+        b0 = int(np.clip(np.floor(f), 0, CABLE_N - 1))
+        b1 = int(np.clip(b0 + 1, 0, CABLE_N - 1))
+        w1 = float(np.clip(f - b0, 0, 1))
+        for k in range(seg_n):
+            a = 2 * np.pi * k / seg_n
+            verts.append(c + R * (np.cos(a) * u + np.sin(a) * v))
+            wts.append(((f"cable{b0:02d}", 1 - w1), (f"cable{b1:02d}", w1)))
+    for i in range(rings):
+        for k in range(seg_n):
+            a, b = i * seg_n + k, i * seg_n + (k + 1) % seg_n
+            faces.append((a, b, b + seg_n, a + seg_n))
+    me = bpy.data.meshes.new("Cable")
+    me.from_pydata([tuple(x) for x in verts], [], faces)
+    ob = bpy.data.objects.new("Cable", me)
+    bpy.context.scene.collection.objects.link(ob)
+    for poly in me.polygons:
+        poly.use_smooth = True
+    me.materials.append(image_material("M_Cable", color=lin("#E8452E"), rough=0.5, double=True))
+    for i, pairs in enumerate(wts):
+        for bone, w in pairs:
+            if w > 0:
+                (ob.vertex_groups.get(bone) or ob.vertex_groups.new(name=bone)).add([i], w, "ADD")
+    return ob
+
+
+def build_body():
+    """Returns {name: (object, binding)}; binding = bone name (rigid) or list of bones (auto weights)."""
+    out = {}
+
+    def part(name, fn, bounds, voxel, tris, color, tex, binding, rough=0.8, double=False):
+        ob = sdf_object(name, fn, bounds, voxel, tris=tris)
+        unwrap(ob)
+        ob.data.materials.append(image_material("M_" + name, bake_position_texture(ob, color, tex), rough=rough, double=double))
+        out[name] = (ob, binding)
+        return ob
+
+    Lf = ["index", "middle", "ring", "pinky", "thumb"]
+    fing = lambda S: [f"{n}{i}.{S}" for n in Lf for i in (1, 2)]
+    part("ArmR", arm_r_sdf, (V(-0.82, -0.12, 0.86), V(-0.33, 0.12, 1.34)), 0.0028, 22000, arm_r_color, 1024, ["forearm.R", "hand.R"] + fing("R"))
+    part("Wraps", wraps_sdf, (V(-0.6, -0.1, 1.02), V(-0.34, 0.12, 1.32)), 0.0025, 9000, wraps_color, 512, "forearm.R")
+    part("Gauntlet", gauntlet_sdf, (V(0.3, -0.13, 0.84), V(0.84, 0.14, 1.36)), 0.0028, 30000, gauntlet_color, 1024, ["forearm.L", "hand.L"] + fing("L"), rough=0.45)
+    for ob, bone in gem_objects():
+        out[ob.name] = (ob, bone)
+    part("Shirt", shirt_sdf, (V(-0.3, -0.16, 0.95), V(0.3, 0.2, 1.52)), 0.005, 12000, shirt_color, 512, ["hips", "spine", "chest", "clav.L", "clav.R", "upperarm.L", "upperarm.R"])
+    hems = ["hemB.L", "hemB.R", "hemB.C", "hemF.L", "hemF.R", "collar.L", "collar.R"]
+    part("Jacket", jacket_sdf, (V(-0.5, -0.2, 1.04), V(0.5, 0.26, 1.64)), 0.0035, 60000, jacket_color, 2048, ["spine", "chest", "clav.L", "clav.R", "upperarm.L", "upperarm.R"] + hems, double=True)
+    jk = out["Jacket"][0]                                  # outline weight: 0 on the lining so hulls never poke through
+    co = np.array([v.co[:] for v in jk.data.vertices])
+    base, off = _jacket_field(co)
+    qq = mirror_x(co)
+    # Cloth under the arm folds flat against the body when the arm drops; outlines there would poke through.
+    ua, inner = upperarm_sdf(qq), V(-0.7071, 0, -0.7071)
+    under_sleeve = (ua < 0.075) & (((qq - SH) @ inner) > 0.0)
+    side_panel = (qq[:, 0] > 0.12) & (co[:, 2] < 1.41) & (co[:, 2] > 1.1) & (ua > 0.02)
+    pit = under_sleeve | side_panel
+    wgt = ((base - off > -0.003) & ~pit).astype(np.float32)
+    attr = jk.data.color_attributes.new("Col", "FLOAT_COLOR", "POINT")
+    attr.data.foreach_set("color", np.repeat(wgt[:, None], 4, 1).ravel())
+    jk.data.color_attributes.active_color = attr
+    part("Pants", pants_sdf, (V(-0.3, -0.17, 0.19), V(0.3, 0.19, 1.1)), 0.0045, 26000, pants_color, 1024, ["hips", "thigh.L", "thigh.R", "shin.L", "shin.R"])
+    part("Belt", belt_sdf, (V(-0.22, -0.16, 0.97), V(0.22, 0.19, 1.1)), 0.0025, 10000, belt_color, 512, "hips", rough=0.5)
+    part("Boots", boots_sdf, (V(-0.24, -0.26, -0.02), V(0.24, 0.15, 0.32)), 0.004, 16000, boots_color, 512, ["shin.L", "shin.R", "foot.L", "foot.R", "toe.L", "toe.R"], rough=0.5)
+    part("Canisters", canisters_sdf, (V(-0.26, -0.14, 0.84), V(-0.1, -0.02, 1.08)), 0.002, 6000, canisters_color, 512, "canisters", rough=0.35)
+    ob = sdf_object("Charm", charm_sdf, (V(0.13, -0.12, 0.76), V(0.23, -0.02, 1.06)), 0.002, tris=3000)
+    ob.data.materials.append(image_material("M_Bone", color=lin("#EADFB8"), rough=0.6))
+    out["Charm"] = (ob, "charm")
+    ob = sdf_object("Strap", strap_sdf, (V(-0.1, 0.1, 0.83), V(-0.02, 0.17, 1.05)), 0.002, tris=1200)
+    ob.data.materials.append(image_material("M_Strap", color=lin("#D8402E"), rough=0.6))
+    out["Strap"] = (ob, "strap")
+    pc = palm_center(-1)
+    part("Bat", bat_sdf, (pc + V(-0.06, -(BAT_LEN - BAT_KNOB) - 0.03, -0.06), pc + V(0.06, BAT_KNOB + 0.03, 0.06)), 0.0025, 9000, bat_color, 512, "bat", rough=0.5)
+    out["Cable"] = (cable_object(), None)
+    return out

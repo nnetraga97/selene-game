@@ -1,0 +1,3 @@
+# Stored as plain git blobs: this folder is self-contained and small enough not to need LFS.
+*.glb -filter -diff -merge -text
+*.png -filter -diff -merge -text
