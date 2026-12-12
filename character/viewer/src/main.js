@@ -17,7 +17,20 @@ const camera = new THREE.PerspectiveCamera(28, innerWidth / innerHeight, 0.05, 5
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 
-const gltf = await new GLTFLoader().loadAsync('./' + (q.get('file') || 'tiger.glb'));
+// Load the GLB directly; hosts that cannot serve .glb get the same bytes base64-wrapped in JSON.
+async function loadModel() {
+  const loader = new GLTFLoader();
+  try {
+    const r = await fetch('./tiger.glb');
+    const buf = r.ok ? await r.arrayBuffer() : null;
+    if (buf && new DataView(buf).getUint32(0, true) === 0x46546c67) return await loader.parseAsync(buf, './');
+  } catch { /* fall through */ }
+  const { data } = await (await fetch('./tiger.b64.json')).json();
+  const str = atob(data), bytes = new Uint8Array(str.length);
+  for (let i = 0; i < str.length; i++) bytes[i] = str.charCodeAt(i);
+  return loader.parseAsync(bytes.buffer, './');
+}
+const gltf = await loadModel();
 scene.add(gltf.scene);
 if (!q.has('raw')) toonify(gltf.scene);
 const mixer = new THREE.AnimationMixer(gltf.scene);
