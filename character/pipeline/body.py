@@ -211,7 +211,23 @@ def shirt_color(p, n):
     col = np.tile(C_SHIRT, (len(p), 1))
     fold = noise3(p * V(1, 1, 0.35), 30, 4)
     col[fold > 0.45] = srgb("#D8D2C4")
-    col[p[:, 2] < 1.0] = srgb("#CFC8BA")
+    x, y, z = p[:, 0], p[:, 1], p[:, 2]
+    rib = (np.abs(np.sin(np.arctan2(x, -(y - 0.02)) * 46)) < 0.12) & (z < 1.44)
+    col[rib] = srgb("#DCD6C8")
+    col[z > 1.462] = NAVY                                               # neck trim
+    col[(z > 1.452) & (z <= 1.462)] = srgb("#E0B23C")
+    col[z < 1.012] = srgb("#BDB5A4")                                     # hem band
+    col[np.abs(z - 1.015) < 0.003] = srgb("#8E8676")
+    front = y < 0.0
+    for k in range(3):                                                  # three claw slashes across the chest
+        u = (x + 0.012 * (z - 1.3) / 0.1) - (-0.035 + 0.035 * k)
+        v = (z - 1.315) / 0.085
+        w = 0.0085 * np.clip(1 - v * v, 0, 1) ** 0.7
+        slash = front & (np.abs(u - 0.03 * v) < w) & (np.abs(v) < 1)
+        col[slash] = srgb("#C8262E")
+        col[front & (np.abs(u - 0.03 * v) < w + 0.0028) & (np.abs(v) < 1.03) & ~slash] = NAVY
+    crease = (np.abs(np.sin(z * 190 + 3.0 * noise3(p, 9, 21) + x * 30)) < 0.07) & (z < 1.16) & (z > 1.03) & (noise3(p, 12, 4) > 0.15)
+    col[crease] = srgb("#8E8676")
     return col
 
 
@@ -287,6 +303,26 @@ def jacket_color(p, n):
     rgba = decals.sample(_SLEEVE, ((y - 0.062) + 0.062) / 0.124, 1.0 - (t + 0.03) / 0.29)
     rgba[~left, 3] = 0
     col = decals.composite(col, rgba)
+    front = y < 0.02
+    hw = 0.03 + 0.32 * np.clip(z - 1.22, 0, 1)
+    e = np.abs(x) - hw                                                  # distance in from the opening edge
+    tape = front & (e > 0.004) & (e < 0.016) & (z > 1.135)
+    col[tape] = srgb("#15100E")
+    col[tape & (np.abs(e - 0.01) < 0.0035) & (np.sin(z * 520) > 0)] = srgb("#C9C2B0")   # zip teeth
+    col[front & (np.abs(e - 0.024) < 0.0016) & (z > 1.135) & (np.sin(z * 300) > -0.3)] = srgb("#8A744A")   # stitch line
+    yoke = front & (np.abs(z - 1.405 + 0.25 * np.abs(q[:, 0] - 0.1)) < 0.0028) & (e > 0.02) & (q[:, 0] < 0.2)
+    col[yoke] = srgb("#120C0A")
+    # chest pocket with a flap and snap (both sides)
+    px, pz = q[:, 0] - 0.118, z - 1.275
+    pk = front & (np.abs(px) < 0.036) & (np.abs(pz) < 0.04) & (e > 0.02)
+    edge = pk & ((np.abs(np.abs(px) - 0.034) < 0.0022) | (np.abs(pz + 0.038) < 0.0022) | (np.abs(pz - 0.016 + 0.012 * (1 - np.abs(px) / 0.036)) < 0.0024))
+    col[pk & (pz > 0.016 - 0.012 * (1 - np.abs(px) / 0.036))] = srgb("#46362A")
+    col[edge] = srgb("#120C0A")
+    col[front & (length(np.stack([px, pz - 0.012], -1)) < 0.0055) & (e > 0.02)] = srgb("#E0B23C")
+    # shoulder seam and a worn highlight along the top of the shoulders
+    col[(np.abs(q[:, 0] - 0.19) < 0.003) & (z > 1.4) & (t < 0.06)] = srgb("#120C0A")
+    worn = (n[:, 2] > 0.75) & (noise3(p, 40, 17) > 0.25) & (z > 1.44)
+    col[worn] = srgb("#5A4630")
     # collar lining + snaps
     col[(z > 1.5) & (length(p[:, :2] - V(0, 0.03)) < 0.118)] = srgb("#6A5230")
     for zz in (1.14, 1.2, 1.26):
@@ -328,6 +364,22 @@ def pants_color(p, n):
     zone = np.exp(-((z - 0.5) / 0.1) ** 2) + np.exp(-((z - 0.3) / 0.07) ** 2) + 0.7 * np.exp(-((z - 0.9) / 0.05) ** 2)
     ink = (np.abs(np.sin(wav)) < 0.11 * zone) & (noise3(p, 13, 5) > -0.15) & ~pocket
     col[ink] = srgb("#2E4630")
+    fr = n[:, 1] < -0.25
+    kx, kz = (q[:, 0] - 0.118) / 0.062, (z - 0.535) / 0.085
+    kr = np.sqrt(kx * kx + kz * kz)
+    col[fr & (kr < 1.0) & ~ink] = srgb("#5E7F5A")                        # knee patch
+    col[fr & (np.abs(kr - 1.0) < 0.05)] = srgb("#2E4630")
+    col[fr & (np.abs(kr - 0.86) < 0.025) & (np.sin(np.arctan2(kz, kx) * 26) > 0)] = srgb("#C9C79A")   # patch stitching
+    col[(np.abs(q[:, 1] - 0.018) < 0.0028) & (q[:, 0] > 0.13) & ~pocket & (z < 0.95)] = srgb("#33482F")   # outer seam
+    col[(np.abs(q[:, 1] - 0.026) < 0.0016) & (q[:, 0] > 0.13) & ~pocket & (z < 0.95) & (np.sin(z * 260) > 0)] = srgb("#C9C79A")
+    bk = n[:, 1] > 0.3
+    bx, bz = q[:, 0] - 0.085, z - 0.93
+    bp = bk & (np.abs(bx) < 0.055) & (bz > -0.07 + 0.02 * (1 - np.abs(bx) / 0.055)) & (bz < 0.05)
+    bedge = bk & (np.abs(bx) < 0.058) & (bz < 0.053) & (bz > -0.074 + 0.02 * (1 - np.abs(bx) / 0.055)) & ~bp
+    bedge |= bp & ((np.abs(bx) > 0.05) | (bz > 0.045) | (np.abs(bz - 0.028) < 0.002))
+    col[bedge] = srgb("#33482F")
+    fly = fr & (np.abs(q[:, 0] - 0.03 + 0.03 * np.clip((0.86 - z) / 0.05, 0, 1) ** 2) < 0.002) & (z > 0.82) & (z < 1.04) & (p[:, 0] > 0) & (np.sin(z * 300) > -0.2)
+    col[fly] = srgb("#C9C79A")
     col[(np.abs(z - 0.25) < 0.03)] = C_PANTS_D
     col[(length(np.stack([q[:, 1], z - 0.775], -1)) < 0.009) & (q[:, 0] > 0.2)] = srgb("#E0B23C")
     return col

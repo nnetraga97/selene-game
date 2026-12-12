@@ -68,109 +68,34 @@ def timeline(keys):
     return fn
 
 
-# ------------------------------------------------------------------ poses
-POSTER = pose(
-    hips_pos=(-0.025, 0.0, -0.012), hips=(0, -6, 0), spine=(2, 8, 0), chest=(-3, 10, 0), neck=(4, 30, 0), head=(6, 42, 0),
-    grip=(-0.375, 0.085, 0.90), bat=(-0.62, 0.42, -0.66), fwdR=(0.42, -0.1, -0.9), poleR=(-0.8, 0.7, 1.15),
-    handL=(0.365, -0.07, 0.985), fwdL=(0.05, -0.42, -0.9), palmL=(-0.8, -0.55, 0.0), poleL=(0.95, 0.6, 1.2),
-    footL=(0.15, 0.02, 0.11), footR=(-0.12, 0.05, 0.11), yawL=22, yawR=-14, curlL=14, clavL=(0, 0, 6),
-)
+# ------------------------------------------------------------------ helpers
+def bump(t, c, w):
+    return float(np.exp(-((t - c) / w) ** 2))
 
 
-def idle(t, dur):
-    w = 2 * np.pi * t / dur
-    br = np.sin(w)
-    p = blend(POSTER, POSTER, 0)
-    p["chest"] = POSTER["chest"] + V(-1.6 * br, 1.0 * np.sin(w + 1.0), 0)
-    p["spine"] = POSTER["spine"] + V(-0.8 * br, 0, 0)
-    p["hips_pos"] = POSTER["hips_pos"] + V(0.004 * np.sin(w + 0.6), 0, -0.004 * (0.5 + 0.5 * br))
-    p["head"] = POSTER["head"] + V(1.5 * np.sin(w + 2.0), 3.0 * np.sin(w * 1 + 0.4), 1.2 * np.sin(w))
-    p["neck"] = POSTER["neck"] + V(0.8 * br, 1.0 * np.sin(w + 0.4), 0)
-    p["clavL"] = POSTER["clavL"] + V(0, 0, 1.5 * br)
-    p["clavR"] = V(0, 0, 1.5 * br)
-    p["grip"] = POSTER["grip"] + V(0.004 * np.sin(w + 1), 0.006 * np.sin(w), 0.006 * br)
-    p["bat"] = POSTER["bat"] + V(0, 0.05 * np.sin(w + 0.8), 0.04 * np.sin(w))
-    p["handL"] = POSTER["handL"] + V(0.003 * br, 0, 0.005 * br)
-    p["curlL"] = POSTER["curlL"] + 6 * np.sin(w * 2)
-    tw = max(0.0, np.sin(w * 1 - 1.2)) ** 24                      # ear flick once per loop
-    p["ears"] = V(-22 * tw, -8 * tw)
-    p["jaw"] = V(1.5 + 1.5 * br)
-    p["blink"] = V(max(np.exp(-((t - 1.1) / 0.055) ** 2), np.exp(-((t - 3.0) / 0.055) ** 2), np.exp(-((t - 3.22) / 0.05) ** 2)))
-    dart = 1 / (1 + np.exp(-(t - 1.15) / 0.03)) - 1 / (1 + np.exp(-(t - 3.05) / 0.03))   # eyes flick back toward the viewer between blinks
-    p["gaze"] = V(4 + 14 * dart, 2 * np.sin(w + 0.5))
-    p["brow"] = V(0.25 + 0.12 * dart)
-    return p
+def blinks(t, times, w=0.055):
+    return max(bump(t, c, w) for c in times)
 
 
-def smash_fn():
-    P = POSTER
-    look = blend(P, pose(**{k: v for k, v in dict(
-        hips_pos=(-0.02, 0.0, -0.06), hips=(4, -4, 0), spine=(6, 14, 0), chest=(2, 20, 0), neck=(2, 40, 0), head=(10, 52, 0),
-        grip=(-0.40, 0.12, 0.93), bat=(-0.5, 0.55, -0.62), fwdR=(0.42, -0.1, -0.9), poleR=(-0.8, 0.7, 1.15),
-        handL=(0.36, 0.1, 1.08), fwdL=(-0.3, -0.2, -0.9), palmL=(-0.35, -0.93, 0.0), poleL=(0.75, 0.75, 1.25),
-        footL=(0.15, 0.02, 0.11), footR=(-0.12, 0.05, 0.11), yawL=22, yawR=-14, curlL=75, jaw=10, clavL=(0, 0, 10)).items()}), 1.0)
-    ready = pose(
-        root_yaw=180, hips_pos=(0.0, 0.03, -0.10), hips=(6, -18, 0), spine=(6, -6, 0), chest=(4, -8, 0), neck=(-4, 10, 0), head=(-2, 14, 0),
-        grip=(-0.10, -0.33, 1.22), bat=(0.25, -0.2, 0.95), fwdR=(0.35, -0.9, -0.1), poleR=(-0.75, 0.2, 0.95),
-        lgrip=1, fwdLg=(-0.5, -0.8, -0.1), poleL=(0.75, 0.25, 1.0),
-        footL=(0.17, -0.2, 0.11), footR=(-0.2, 0.24, 0.11), yawL=8, yawR=-55, curlL=72, jaw=6, ears=(-10, -10),
-    )
-    wind = pose(
-        root_yaw=180, root_pos=(0, 0.0, 0), hips_pos=(-0.02, 0.12, -0.07), hips=(-8, -22, 0), spine=(-10, -14, 0), chest=(-12, -20, 0), neck=(6, 12, 0), head=(10, 10, 0),
-        grip=(-0.22, 0.24, 1.82), bat=(0.12, 0.8, -0.58), fwdR=(0.0, 0.45, 0.9), poleR=(-0.95, -0.25, 1.75),
-        lgrip=1, fwdLg=(-0.25, 0.2, 0.95), poleL=(0.95, -0.3, 1.75),
-        footL=(0.17, -0.24, 0.11), footR=(-0.2, 0.26, 0.11), yawL=8, yawR=-55, curlL=72, jaw=30, ears=(-28, -28),
-        clavL=(0, 0, 14), clavR=(0, 0, 14),
-    )
-    wind2 = blend(wind, pose(
-        root_yaw=180, hips_pos=(-0.02, 0.16, -0.09), hips=(-10, -24, 0), spine=(-12, -16, 0), chest=(-15, -24, 0), neck=(8, 12, 0), head=(12, 10, 0),
-        grip=(-0.23, 0.29, 1.79), bat=(0.14, 0.7, -0.7), fwdR=(0.0, 0.5, 0.87), poleR=(-0.95, -0.25, 1.75),
-        lgrip=1, fwdLg=(-0.25, 0.25, 0.94), poleL=(0.95, -0.3, 1.75),
-        footL=(0.17, -0.24, 0.11), footR=(-0.2, 0.26, 0.11), yawL=8, yawR=-55, curlL=72, jaw=34, ears=(-30, -30),
-        clavL=(0, 0, 16), clavR=(0, 0, 16)), 1.0)
-    mid = pose(
-        root_yaw=180, root_pos=(0, 0.0, 0), hips_pos=(0.0, -0.10, -0.08), hips=(8, -6, 0), spine=(8, -2, 0), chest=(8, -2, 0), neck=(-8, 4, 0), head=(-10, 2, 0),
-        grip=(-0.2, -0.30, 1.86), bat=(0.05, -0.4, 0.92), fwdR=(0.0, -0.85, -0.5), poleR=(-0.9, 0.0, 1.5),
-        lgrip=1, fwdLg=(-0.3, -0.8, -0.5), poleL=(0.9, 0.0, 1.5),
-        footL=(0.17, -0.34, 0.11), footR=(-0.2, 0.26, 0.11), yawL=6, yawR=-50, pitchR=18, curlL=72, jaw=36, ears=(-30, -30),
-    )
-    hit = pose(
-        root_yaw=180, hips_pos=(0.0, -0.22, -0.26), hips=(22, 4, 0), spine=(16, 2, 0), chest=(14, 2, 0), neck=(-22, 0, 0), head=(-22, 0, 0),
-        grip=(-0.03, -0.74, 1.06), bat=(0.0, -0.97, -0.22), fwdR=(0.05, -0.55, -0.83), poleR=(-0.8, 0.1, 1.1),
-        lgrip=1, fwdLg=(-0.3, -0.5, -0.8), poleL=(0.8, 0.1, 1.1),
-        footL=(0.18, -0.40, 0.11), footR=(-0.2, 0.3, 0.13), yawL=4, yawR=-45, pitchR=32, curlL=72, jaw=38, ears=(-30, -30),
-    )
-    hit2 = blend(hit, pose(
-        root_yaw=180, hips_pos=(0.0, -0.20, -0.24), hips=(20, 4, 0), spine=(15, 2, 0), chest=(13, 2, 0), neck=(-24, 0, 0), head=(-26, 0, 0),
-        grip=(-0.03, -0.72, 1.08), bat=(0.0, -0.975, -0.2), fwdR=(0.05, -0.55, -0.83), poleR=(-0.8, 0.1, 1.1),
-        lgrip=1, fwdLg=(-0.3, -0.5, -0.8), poleL=(0.8, 0.1, 1.1),
-        footL=(0.18, -0.40, 0.11), footR=(-0.2, 0.3, 0.13), yawL=4, yawR=-45, pitchR=30, curlL=72, jaw=22, ears=(-14, -14)), 1.0)
-    rise = pose(
-        root_yaw=250, hips_pos=(0.0, -0.04, -0.05), hips=(4, -4, 0), spine=(2, 4, 0), chest=(0, 4, 0), neck=(-2, -10, 0), head=(-4, -20, 0),
-        grip=(-0.34, -0.14, 1.12), bat=(-0.35, 0.25, 0.9), fwdR=(0.1, -0.95, 0.2), poleR=(-0.8, 0.6, 1.0),
-        handL=(0.36, -0.04, 1.0), fwdL=(-0.1, -0.3, -0.95), palmL=(-0.9, -0.3, 0.0), poleL=(0.8, 0.6, 1.2),
-        footL=(0.15, -0.06, 0.11), footR=(-0.14, 0.1, 0.11), yawL=14, yawR=-24, curlL=30, jaw=4,
-    )
-    end = blend(P, P, 0)
-    end["root_yaw"] = V(360)
-    base = timeline([
-        (0.00, P, "io"), (0.55, look, "io"), (0.95, look, "io"),
-        (1.45, ready, "io"), (1.70, ready, "io"),
-        (2.20, wind, "out"), (2.85, wind2, "lin"),
-        (2.96, mid, "in"), (3.03, hit, "lin"), (3.22, hit2, "back"), (3.75, hit2, "io"),
-        (4.45, rise, "io"), (5.30, end, "io"), (5.50, end, "io"),
-    ])
-    # Feet are planted in world space and only move during explicit steps: (t0, t1, xy, yaw, lift)
-    A = 0.11
-    steps = {
-        "R": [(0.98, 1.24, (0.20, -0.24), 125, 0.10), (3.85, 4.30, (0.10, -0.02), 300, 0.07), (4.85, 5.2, (-0.12, 0.05), 346, 0.05)],
-        "L": [(1.20, 1.46, (-0.17, 0.20), 188, 0.09), (2.84, 3.01, (-0.18, 0.42), 184, 0.07), (4.32, 4.80, (0.15, 0.02), 382, 0.08)],
-    }
-    start = {"L": ((0.15, 0.02), 22.0), "R": ((-0.12, 0.05), -14.0)}
+def env(t, a, b, c, d):
+    """0 before a, ramps to 1 at b, holds to c, back to 0 at d."""
+    return float(np.clip((t - a) / (b - a), 0, 1) * np.clip((d - t) / (d - c), 0, 1))
 
+
+def rot_xy(xy, deg):
+    c, s = np.cos(np.radians(deg)), np.sin(np.radians(deg))
+    return (c * xy[0] - s * xy[1], s * xy[0] + c * xy[1])
+
+
+START_FEET = {"L": ((0.13, 0.025), 12.0), "R": ((-0.13, 0.025), -12.0)}
+
+
+def stepper(steps, start=START_FEET, A=0.11):
+    """Feet planted in world space that only move during explicit steps.
+    steps = {"L": [(t0, t1, (x, y), yaw, lift), ...], "R": [...]}"""
     def foot(S, t):
         xy, yw, z = np.array(start[S][0], float), float(start[S][1]), A
-        for t0, t1, txy, tyaw, lift in steps[S]:
+        for t0, t1, txy, tyaw, lift in steps.get(S, []):
             if t >= t1:
                 xy, yw = np.array(txy, float), float(tyaw)
             elif t > t0:
@@ -183,18 +108,270 @@ def smash_fn():
                 break
         return V(xy[0], xy[1], z), yw
 
-    def fn(t):
-        p = dict(base(t))
+    def apply(p, t):
         for S in ("L", "R"):
             pos, yw = foot(S, t)
             p["foot" + S], p["yaw" + S] = pos, V(yw)
         p["fw"] = V(1)
+        return p
+    return apply
+
+
+# ------------------------------------------------------------------ poses
+# Neutral stance: every clip starts and ends here, so any clip can follow any other.
+NEUTRAL = pose(
+    hips_pos=(0, 0, -0.012), chest=(-2, 0, 0),
+    grip=(-0.295, -0.03, 0.875), bat=(-0.25, -0.85, -0.45), fwdR=(0.0, 0.2, -1.0), poleR=(-0.75, 0.6, 1.1),
+    handL=(0.3, 0.0, 0.93), fwdL=(0.06, -0.12, -0.99), palmL=(-1.0, -0.15, 0.0), poleL=(0.75, 0.6, 1.2),
+    curlL=20, brow=0.15,
+)
+# The stance from the reference picture: seen from behind his left shoulder, head in profile.
+POSTER = pose(
+    hips_pos=(-0.025, 0.0, -0.012), hips=(0, -6, 0), spine=(2, 8, 0), chest=(-3, 10, 0), neck=(4, 30, 0), head=(6, 42, 0),
+    grip=(-0.375, 0.085, 0.90), bat=(-0.62, 0.42, -0.66), fwdR=(0.42, -0.1, -0.9), poleR=(-0.8, 0.7, 1.15),
+    handL=(0.365, -0.07, 0.985), fwdL=(0.05, -0.42, -0.9), palmL=(-0.8, -0.55, 0.0), poleL=(0.95, 0.6, 1.2),
+    footL=(0.15, 0.02, 0.11), footR=(-0.12, 0.05, 0.11), yawL=22, yawR=-14, curlL=14, clavL=(0, 0, 6), brow=0.3,
+)
+N = NEUTRAL
+
+
+def idle(t, dur=6.0):
+    w = 2 * np.pi * t / dur
+    br = np.sin(2 * w)                                   # two breaths per loop
+    p = dict(N)
+    p["chest"] = N["chest"] + V(-1.6 * br, 1.2 * np.sin(w), 0)
+    p["spine"] = N["spine"] + V(-0.8 * br, 0, 0.8 * np.sin(w))
+    p["hips_pos"] = N["hips_pos"] + V(0.012 * np.sin(w), 0, -0.004 * (0.5 + 0.5 * br))     # slow weight shift
+    p["hips"] = V(0, 0, -1.5 * np.sin(w))
+    look = env(t, 1.6, 2.0, 3.0, 3.5) - env(t, 4.2, 4.6, 5.1, 5.6) * 0.6                    # glance left, then a shorter one right
+    p["head"] = V(1.5 * np.sin(2 * w + 2.0), 22 * look, 1.5 * np.sin(w))
+    p["neck"] = V(0.8 * br, 9 * look, 0)
+    p["gaze"] = V(14 * (env(t, 1.45, 1.6, 2.9, 3.2) - 0.6 * env(t, 4.05, 4.2, 5.0, 5.3)), 2 * np.sin(w + 0.5))
+    p["clavL"] = V(0, 0, 1.5 * br)
+    p["clavR"] = V(0, 0, 1.5 * br)
+    p["grip"] = N["grip"] + V(0.004 * np.sin(w + 1), 0.006 * np.sin(w), 0.006 * br)
+    p["bat"] = N["bat"] + V(0.06 * np.sin(w + 0.8), 0, 0.06 * np.sin(2 * w))
+    p["handL"] = N["handL"] + V(0.003 * br, 0.004 * np.sin(w), 0.005 * br)
+    p["curlL"] = N["curlL"] + 10 * max(0.0, np.sin(w * 2 + 1.0)) ** 2                      # fingers flex
+    tw = bump(t, 0.9, 0.09) + bump(t, 3.9, 0.09)
+    p["ears"] = V(-22 * bump(t, 0.9, 0.09) - 6 * bump(t, 3.9, 0.09), -8 * bump(t, 0.9, 0.09) - 24 * bump(t, 3.9, 0.09))
+    p["jaw"] = V(1.5 + 1.5 * br)
+    p["blink"] = V(blinks(t, (1.45, 4.05, 4.3)))
+    p["brow"] = V(0.15 + 0.15 * abs(look))
+    return p
+
+
+def walk(t, period=1.0, stride=0.30):
+    """In-place walk cycle (root stays put; an engine or the page moves the character)."""
+    ph = (t / period) % 1.0
+    c, s_ = np.cos(2 * np.pi * ph), np.sin(2 * np.pi * ph)
+    p = dict(N)
+
+    def foot(f, side):
+        if f < 0.5:                                      # stance: planted foot slides back under the body
+            u = f / 0.5
+            return V(0.105 * side, -stride / 2 + stride * u, 0.11), 10.0 * max(0.0, u - 0.7) / 0.3
+        u = (f - 0.5) / 0.5
+        e = u * u * (3 - 2 * u)
+        return V(0.105 * side, stride / 2 - stride * e, 0.11 + 0.075 * np.sin(np.pi * u) ** 1.3), 10.0 + 22.0 * np.sin(np.pi * u) * (1 - u) - 16.0 * u ** 3
+    (p["footL"], pl), (p["footR"], pr) = foot(ph, 1), foot((ph + 0.5) % 1.0, -1)
+    p["pitchL"], p["pitchR"], p["yawL"], p["yawR"] = V(pl), V(pr), V(8), V(-8)
+    p["hips_pos"] = V(0.016 * s_, -0.01, -0.028 + 0.014 * np.cos(4 * np.pi * ph))
+    p["hips"] = V(3, -6 * c, 2.5 * s_)
+    p["spine"] = V(2, 5 * c, -1.5 * s_)
+    p["chest"] = V(0, 8 * c, -1.0 * s_)
+    p["neck"] = V(0, -4 * c, 0)
+    p["head"] = V(-2 + 1.2 * np.cos(4 * np.pi * ph), -3 * c, 0)
+    p["grip"] = N["grip"] + V(0.01, -0.11 * c, 0.02 + 0.02 * abs(c))      # arms swing against the legs
+    p["bat"] = N["bat"] + V(0, 0, 0.12 * c)
+    p["handL"] = N["handL"] + V(0.01, 0.13 * c, 0.02 + 0.03 * max(0, c))
+    p["fwdL"] = N["fwdL"] + V(0, -0.25 * c, 0)
+    p["clavL"], p["clavR"] = V(0, 0, 2), V(0, 0, 2)
+    p["ears"] = V(-4 * abs(s_), -4 * abs(s_))
+    p["brow"] = V(0.3)
+    p["jaw"] = V(2)
+    return p
+
+
+def taunt_fn():
+    inhale = pose(
+        hips_pos=(0, 0.03, -0.03), hips=(-3, 0, 0), spine=(-5, 0, 0), chest=(-8, 0, 0), neck=(0, 0, 0), head=(4, 0, 0),
+        grip=(-0.40, 0.04, 0.93), bat=(-0.45, -0.55, -0.7), fwdR=(0.0, 0.3, -0.95), poleR=(-0.85, 0.6, 1.2),
+        handL=(0.40, 0.06, 0.98), fwdL=(0.2, -0.1, -0.97), palmL=(-0.9, -0.4, 0.0), poleL=(0.85, 0.6, 1.3),
+        curlL=78, jaw=3, brow=0.7, ears=(-12, -12), clavL=(0, 0, 10), clavR=(0, 0, 10), gaze=(0, 4))
+    roar = pose(
+        hips_pos=(0, -0.09, -0.15), hips=(16, 0, 0), spine=(10, 0, 0), chest=(6, 0, 0), neck=(-12, 0, 0), head=(-14, 0, 0),
+        grip=(-0.56, 0.12, 1.02), bat=(-0.75, 0.2, -0.62), fwdR=(-0.35, -0.6, -0.7), poleR=(-0.9, 0.8, 1.4),
+        handL=(0.55, 0.06, 1.0), fwdL=(0.62, -0.35, -0.7), palmL=(0.2, -0.9, -0.3), poleL=(0.9, 0.8, 1.4),
+        curlL=6, jaw=44, snarl=1, brow=1, ears=(-32, -32), clavL=(0, 0, -6), clavR=(0, 0, -6), gaze=(0, 6))
+    roar2 = blend(roar, pose(**{**{k: v for k, v in roar.items()}, "hips_pos": (0, -0.11, -0.17), "head": (-8, 0, 0), "jaw": 40}), 1.0)
+    base = timeline([(0.0, N, "io"), (0.75, inhale, "io"), (0.95, inhale, "io"), (1.15, roar, "out"), (2.25, roar2, "io"),
+                     (3.0, N, "io"), (3.4, N, "io")])
+    feet = stepper({"R": [(0.12, 0.38, (-0.24, 0.09), -26, 0.07), (2.75, 3.05, (-0.13, 0.025), -12, 0.05)],
+                    "L": [(0.36, 0.62, (0.24, -0.07), 22, 0.07), (2.45, 2.78, (0.13, 0.025), 12, 0.05)]})
+
+    def fn(t):
+        p = feet(dict(base(t)), t)
+        shake = env(t, 1.15, 1.3, 2.1, 2.4)
+        p["head"] = p["head"] + V(1.5 * np.sin(t * 47) * shake, 4.0 * np.sin(t * 31) * shake, 0)     # roar tremor
+        p["jaw"] = p["jaw"] + 2.5 * np.sin(t * 39) * shake
+        p["blink"] = V(max(0.5 * env(t, 1.0, 1.2, 2.2, 2.6), blinks(t, (0.35, 2.85))))
+        return p
+    return fn, 3.4
+
+
+def gauntlet_fn():
+    """Raises the gauntlet, studies it, works the fingers and makes a fist."""
+    up = pose(
+        hips_pos=(0.012, 0, -0.012), chest=(2, 5, 0), neck=(12, 5, 0), head=(20, 7, 4),
+        handL=(0.17, -0.30, 1.30), fwdL=(-0.3, -0.05, 0.95), palmL=(0.0, 1.0, 0.1), poleL=(0.9, 0.3, 0.95),
+        curlL=6, brow=0.35, gaze=(8, -14), clavL=(0, 0, 4), ears=(6, 0))
+    fist = blend(up, pose(**{**up, "curlL": 88, "handL": (0.17, -0.32, 1.33), "brow": 0.6}), 1.0)
+    turn = blend(up, pose(**{**up, "curlL": 88, "handL": (0.2, -0.33, 1.34), "fwdL": (-0.15, -0.25, 0.95), "palmL": (-1.0, 0.1, 0.0),
+                             "head": (16, 9, 8), "brow": 0.75, "snarl": 0.45, "jaw": 5}), 1.0)
+    base = timeline([(0.0, N, "io"), (0.8, up, "io"), (1.3, up, "io"), (1.65, fist, "in"), (2.0, up, "out"), (2.3, fist, "in"),
+                     (2.55, fist, "io"), (2.95, turn, "io"), (3.5, turn, "io"), (4.3, N, "io"), (4.6, N, "io")])
+
+    def fn(t):
+        p = dict(base(t))
+        p["blink"] = V(blinks(t, (0.75, 2.6)))
+        return p
+    return fn, 4.6
+
+
+def shoulder_fn():
+    """Swings the bat up onto his right shoulder, cocky, left fist on the hip."""
+    rest = pose(
+        hips_pos=(0.03, 0, -0.016), hips=(0, 0, -3), spine=(-2, -4, 3), chest=(-4, -6, 0), neck=(0, 6, 0), head=(-6, 10, -7),
+        grip=(-0.225, -0.19, 1.35), bat=(-0.3, 0.66, 0.69), fwdR=(0.75, 0.0, 0.65), poleR=(-0.75, -0.25, 0.85),
+        handL=(0.255, 0.03, 1.05), fwdL=(-0.55, -0.45, -0.7), palmL=(-0.6, 0.4, -0.7), poleL=(0.95, 0.75, 1.15),
+        curlL=70, brow=0.45, snarl=0.3, jaw=3, footL=(0.15, -0.02, 0.11), yawL=20, clavR=(0, 0, 8))
+    lift = blend(N, pose(**{**rest, "grip": (-0.36, -0.22, 1.16), "bat": (-0.3, -0.3, 0.9), "fwdR": (0.5, -0.8, 0.0)}), 1.0)
+    tap = blend(rest, pose(**{**rest, "bat": (-0.3, 0.56, 0.78), "head": (-9, 10, -7)}), 1.0)
+    base = timeline([(0.0, N, "io"), (0.45, lift, "io"), (0.85, rest, "back"), (1.5, rest, "io"), (1.68, tap, "out"), (1.82, rest, "in"),
+                     (2.0, tap, "out"), (2.14, rest, "in"), (3.0, rest, "io"), (3.4, lift, "io"), (3.9, N, "io"), (4.2, N, "io")])
+
+    def fn(t):
+        p = dict(base(t))
+        p["blink"] = V(blinks(t, (0.5, 2.5)))
+        p["gaze"] = V(-10 * env(t, 0.9, 1.1, 2.9, 3.2), 0)          # eyes stay on the viewer while the head tilts away
+        return p
+    return fn, 4.2
+
+
+def swing_fn():
+    """Two-handed side swing with follow-through."""
+    load = pose(
+        hips_pos=(-0.03, 0.05, -0.06), hips=(0, -14, 0), spine=(0, -14, 0), chest=(-2, -22, 0), neck=(0, 22, 0), head=(2, 26, 0),
+        grip=(-0.30, 0.12, 1.40), bat=(-0.2, 0.45, 0.87), fwdR=(0.5, -0.85, 0.1), poleR=(-0.9, 0.5, 1.0),
+        lgrip=1, fwdLg=(-0.3, -0.9, 0.2), poleL=(0.5, -0.6, 0.9), curlL=72, brow=0.8, snarl=0.4, jaw=6, ears=(-16, -16))
+    contact = pose(
+        hips_pos=(0.03, -0.08, -0.10), hips=(4, 16, 0), spine=(4, 12, 0), chest=(4, 14, 0), neck=(0, -18, 0), head=(-2, -20, 0),
+        grip=(0.02, -0.50, 1.10), bat=(0.25, -0.95, 0.1), fwdR=(0.8, 0.2, -0.5), poleR=(-0.8, 0.0, 0.8),
+        lgrip=1, fwdLg=(0.8, 0.2, 0.5), poleL=(0.9, 0.0, 0.8), curlL=72, brow=1, snarl=1, jaw=30, ears=(-30, -30))
+    follow = pose(
+        hips_pos=(0.05, -0.04, -0.06), hips=(0, 30, 0), spine=(0, 20, 0), chest=(-4, 26, 0), neck=(0, -30, 0), head=(-2, -36, 0),
+        grip=(0.34, -0.02, 1.46), bat=(0.35, 0.8, 0.5), fwdR=(-0.6, 0.5, -0.4), poleR=(-0.5, -0.7, 1.0),
+        lgrip=1, fwdLg=(-0.6, 0.4, 0.5), poleL=(0.95, 0.5, 1.0), curlL=72, brow=0.9, snarl=0.6, jaw=16, ears=(-20, -20))
+    base = timeline([(0.0, N, "io"), (0.55, load, "io"), (0.85, load, "io"), (0.97, contact, "in"), (1.12, follow, "out"),
+                     (1.6, follow, "io"), (2.2, N, "io"), (2.5, N, "io")])
+    feet = stepper({"L": [(0.2, 0.45, (0.17, -0.14), 30, 0.05), (0.82, 0.95, (0.18, -0.26), 40, 0.05), (1.75, 2.05, (0.13, 0.025), 12, 0.05)],
+                    "R": [(0.3, 0.5, (-0.17, 0.12), -30, 0.04), (0.9, 1.05, (-0.15, 0.14), 30, 0.02), (2.0, 2.25, (-0.13, 0.025), -12, 0.05)]})
+
+    def fn(t):
+        p = feet(dict(base(t)), t)
+        p["pitchR"] = V(34 * env(t, 0.9, 1.05, 1.7, 2.0))           # back heel comes up as the hips turn through
+        p["blink"] = V(blinks(t, (0.3, 1.9)))
+        return p
+    return fn, 2.5
+
+
+def poster_fn():
+    """Turns his back on the viewer and settles into the stance from the picture, then turns back."""
+    yaw = 150.0
+    P = blend(POSTER, POSTER, 0)
+    P["root_yaw"] = V(yaw)
+    base = timeline([(0.0, N, "io"), (1.0, P, "io"), (3.2, P, "io"), (4.2, N, "io"), (4.5, N, "io")])
+    tgt = {S: (rot_xy(POSTER["foot" + S][:2], yaw), float(POSTER["yaw" + S][0]) + yaw) for S in ("L", "R")}
+    mid = {S: (rot_xy(START_FEET[S][0], yaw * 0.5), START_FEET[S][1] + yaw * 0.5) for S in ("L", "R")}
+    feet = stepper({"L": [(0.08, 0.34, mid["L"][0], mid["L"][1], 0.06), (0.6, 0.88, tgt["L"][0], tgt["L"][1], 0.06),
+                          (3.25, 3.5, mid["L"][0], mid["L"][1], 0.06), (3.75, 4.0, START_FEET["L"][0], START_FEET["L"][1], 0.05)],
+                    "R": [(0.34, 0.6, mid["R"][0], mid["R"][1], 0.06), (0.86, 1.1, tgt["R"][0], tgt["R"][1], 0.06),
+                          (3.5, 3.75, mid["R"][0], mid["R"][1], 0.06), (4.0, 4.22, START_FEET["R"][0], START_FEET["R"][1], 0.05)]})
+
+    def fn(t):
+        p = feet(dict(base(t)), t)
+        hold = env(t, 1.0, 1.2, 3.0, 3.2)
+        br = np.sin(2 * np.pi * t / 2.0) * hold
+        p["chest"] = p["chest"] + V(-1.5 * br, 0, 0)
+        p["blink"] = V(blinks(t, (0.5, 2.2, 3.6)))
+        p["gaze"] = V(12 * hold, 0)
+        return p
+    return fn, 4.5
+
+
+def smash_fn():
+    ready = pose(
+        hips_pos=(0.0, 0.03, -0.10), hips=(6, -18, 0), spine=(6, -6, 0), chest=(4, -8, 0), neck=(-4, 10, 0), head=(-2, 14, 0),
+        grip=(-0.10, -0.33, 1.22), bat=(0.25, -0.2, 0.95), fwdR=(0.35, -0.9, -0.1), poleR=(-0.75, 0.2, 0.95),
+        lgrip=1, fwdLg=(-0.5, -0.8, -0.1), poleL=(0.75, 0.25, 1.0),
+        footL=(0.17, -0.2, 0.11), footR=(-0.2, 0.24, 0.11), yawL=8, yawR=-55, curlL=72, jaw=6, ears=(-10, -10),
+    )
+    wind = pose(
+        root_pos=(0, 0.0, 0), hips_pos=(-0.02, 0.12, -0.07), hips=(-8, -22, 0), spine=(-10, -14, 0), chest=(-12, -20, 0), neck=(6, 12, 0), head=(10, 10, 0),
+        grip=(-0.22, 0.24, 1.82), bat=(0.12, 0.8, -0.58), fwdR=(0.0, 0.45, 0.9), poleR=(-0.95, -0.25, 1.75),
+        lgrip=1, fwdLg=(-0.25, 0.2, 0.95), poleL=(0.95, -0.3, 1.75),
+        footL=(0.17, -0.24, 0.11), footR=(-0.2, 0.26, 0.11), yawL=8, yawR=-55, curlL=72, jaw=30, ears=(-28, -28),
+        clavL=(0, 0, 14), clavR=(0, 0, 14),
+    )
+    wind2 = blend(wind, pose(
+        hips_pos=(-0.02, 0.16, -0.09), hips=(-10, -24, 0), spine=(-12, -16, 0), chest=(-15, -24, 0), neck=(8, 12, 0), head=(12, 10, 0),
+        grip=(-0.23, 0.29, 1.79), bat=(0.14, 0.7, -0.7), fwdR=(0.0, 0.5, 0.87), poleR=(-0.95, -0.25, 1.75),
+        lgrip=1, fwdLg=(-0.25, 0.25, 0.94), poleL=(0.95, -0.3, 1.75),
+        footL=(0.17, -0.24, 0.11), footR=(-0.2, 0.26, 0.11), yawL=8, yawR=-55, curlL=72, jaw=34, ears=(-30, -30),
+        clavL=(0, 0, 16), clavR=(0, 0, 16)), 1.0)
+    mid = pose(
+        root_pos=(0, 0.0, 0), hips_pos=(0.0, -0.10, -0.08), hips=(8, -6, 0), spine=(8, -2, 0), chest=(8, -2, 0), neck=(-8, 4, 0), head=(-10, 2, 0),
+        grip=(-0.2, -0.30, 1.86), bat=(0.05, -0.4, 0.92), fwdR=(0.0, -0.85, -0.5), poleR=(-0.9, 0.0, 1.5),
+        lgrip=1, fwdLg=(-0.3, -0.8, -0.5), poleL=(0.9, 0.0, 1.5),
+        footL=(0.17, -0.34, 0.11), footR=(-0.2, 0.26, 0.11), yawL=6, yawR=-50, pitchR=18, curlL=72, jaw=36, ears=(-30, -30),
+    )
+    hit = pose(
+        hips_pos=(0.0, -0.22, -0.26), hips=(22, 4, 0), spine=(16, 2, 0), chest=(14, 2, 0), neck=(-22, 0, 0), head=(-22, 0, 0),
+        grip=(-0.03, -0.74, 1.06), bat=(0.0, -0.97, -0.22), fwdR=(0.05, -0.55, -0.83), poleR=(-0.8, 0.1, 1.1),
+        lgrip=1, fwdLg=(-0.3, -0.5, -0.8), poleL=(0.8, 0.1, 1.1),
+        footL=(0.18, -0.40, 0.11), footR=(-0.2, 0.3, 0.13), yawL=4, yawR=-45, pitchR=32, curlL=72, jaw=38, ears=(-30, -30),
+    )
+    hit2 = blend(hit, pose(
+        hips_pos=(0.0, -0.20, -0.24), hips=(20, 4, 0), spine=(15, 2, 0), chest=(13, 2, 0), neck=(-24, 0, 0), head=(-26, 0, 0),
+        grip=(-0.03, -0.72, 1.08), bat=(0.0, -0.975, -0.2), fwdR=(0.05, -0.55, -0.83), poleR=(-0.8, 0.1, 1.1),
+        lgrip=1, fwdLg=(-0.3, -0.5, -0.8), poleL=(0.8, 0.1, 1.1),
+        footL=(0.18, -0.40, 0.11), footR=(-0.2, 0.3, 0.13), yawL=4, yawR=-45, pitchR=30, curlL=72, jaw=22, ears=(-14, -14)), 1.0)
+    rise = pose(
+        hips_pos=(0.0, -0.04, -0.05), hips=(4, -4, 0), spine=(2, 4, 0), chest=(0, 4, 0), neck=(-2, -10, 0), head=(-4, -20, 0),
+        grip=(-0.34, -0.14, 1.12), bat=(-0.35, 0.25, 0.9), fwdR=(0.1, -0.95, 0.2), poleR=(-0.8, 0.6, 1.0),
+        handL=(0.36, -0.04, 1.0), fwdL=(-0.1, -0.3, -0.95), palmL=(-0.9, -0.3, 0.0), poleL=(0.8, 0.6, 1.2),
+        footL=(0.15, -0.06, 0.11), footR=(-0.14, 0.1, 0.11), yawL=14, yawR=-24, curlL=30, jaw=4,
+    )
+    base = timeline([
+        (0.00, N, "io"), (0.5, blend(N, ready, 0.18), "io"), (0.95, blend(N, ready, 0.18), "io"),
+        (1.45, ready, "io"), (1.70, ready, "io"),
+        (2.20, wind, "out"), (2.85, wind2, "lin"),
+        (2.96, mid, "in"), (3.03, hit, "lin"), (3.22, hit2, "back"), (3.75, hit2, "io"),
+        (4.45, rise, "io"), (5.20, N, "io"), (5.50, N, "io"),
+    ])
+    feet = stepper({
+        "R": [(0.98, 1.24, (-0.20, 0.24), -55, 0.10), (4.35, 4.8, (-0.13, 0.025), -12, 0.06)],
+        "L": [(1.20, 1.46, (0.17, -0.20), 8, 0.09), (2.84, 3.01, (0.18, -0.42), 4, 0.07), (3.85, 4.30, (0.13, 0.025), 12, 0.08)],
+    })
+
+    def fn(t):
+        p = feet(dict(base(t)), t)
         squint = np.clip((t - 1.5) / 0.5, 0, 1) * np.clip((4.0 - t) / 0.5, 0, 1)
-        p["blink"] = V(max(0.42 * squint, np.exp(-((t - 0.3) / 0.06) ** 2), np.exp(-((t - 4.7) / 0.06) ** 2)))
-        env = lambda a, b, c, d: float(np.clip((t - a) / (b - a), 0, 1) * np.clip((d - t) / (d - c), 0, 1))
-        p["gaze"] = V(4 + 18 * env(0.3, 0.42, 0.95, 1.2), -6 * env(1.5, 1.8, 2.9, 3.0) + 8 * env(2.96, 3.03, 3.7, 4.2))  # eyes lead the head turn, then stay on the target
-        p["brow"] = V(0.25 + 0.75 * env(0.35, 0.6, 3.9, 4.6))
-        p["snarl"] = V(0.25 * env(0.4, 0.7, 1.5, 1.9) + env(1.9, 2.3, 3.7, 4.3))
+        p["blink"] = V(max(0.42 * squint, blinks(t, (0.3, 4.7), 0.06)))
+        p["gaze"] = V(0, -6 * env(t, 1.5, 1.8, 2.9, 3.0) + 8 * env(t, 2.96, 3.03, 3.7, 4.2))
+        p["brow"] = V(0.15 + 0.85 * env(t, 0.35, 0.6, 3.9, 4.6))
+        p["snarl"] = V(0.25 * env(t, 0.4, 0.7, 1.5, 1.9) + env(t, 1.9, 2.3, 3.7, 4.3))
         return p
     return fn, 5.5
 
@@ -305,6 +482,15 @@ class Baker:
             self.local_x(f"thumb1.{S}", curl * 0.45)
             self.local_x(f"thumb2.{S}", curl * 0.6)
 
+    def to_rest(self):
+        """Bind pose (the A-pose): every animated channel back to identity."""
+        for name, path in self.touched:
+            pb = self.arm.pose.bones[name]
+            if path == "location":
+                pb.location = (0, 0, 0)
+            else:
+                pb.rotation_quaternion = (1, 0, 0, 0)
+
     def key(self, f):
         for name, path in self.touched:
             self.arm.pose.bones[name].keyframe_insert(path, frame=f)
@@ -319,12 +505,19 @@ def author(arm):
     scene = bpy.context.scene
     scene.render.fps = FPS
     clips, f = {}, 0
-    fn, dur = smash_fn()
-    for name, func, d in (("Idle", lambda t: idle(t, 4.0), 4.0), ("HeavySmash", fn, dur)):
+    table = [("APose", None, 1.0), ("Idle", idle, 6.0), ("Walk", walk, 1.0)]
+    for name, make in (("Taunt", taunt_fn), ("GauntletCheck", gauntlet_fn), ("ShoulderRest", shoulder_fn), ("Swing", swing_fn),
+                       ("HeavySmash", smash_fn), ("SignaturePose", poster_fn)):
+        table.append((name,) + make())
+    bk.apply(N)
+    for name, func, d in table:
         n = int(round(d * FPS))
         start = f
         for i in range(n + 1):
-            bk.apply(func(i / FPS))
+            if func is None:
+                bk.to_rest()
+            else:
+                bk.apply(func(i / FPS))
             bk.key(f)
             f += 1
         clips[name] = [start / FPS, (f - 1) / FPS]

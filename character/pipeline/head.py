@@ -40,7 +40,7 @@ def skull_sdf(p):
     # flatten underside of muzzle so the jaw seats into it
     d = smax(d, -box(q, H(0, -0.2, -0.125), (0.2, 0.115, 0.045), 0.02), 0.012)
     # neck stub
-    d = smin(d, round_cone(p, H(0, 0.035, -0.06), V(0, 0.025, 1.50), 0.092, 0.082), 0.05)
+    d = smin(d, round_cone(p, H(0, 0.04, -0.06), V(0, 0.03, 1.50), 0.100, 0.086), 0.05)
     return d
 
 
@@ -72,6 +72,19 @@ for layer, n in ((0, 11), (1, 8)):
         out /= np.linalg.norm(out)
         L = 0.07 + 0.035 * _rng.rand() + 0.02 * np.sin(3.14 * t)
         RUFF.append((root, root + out * L, 0.026 + 0.008 * _rng.rand()))
+
+
+for i in range(7):                                    # lower row: behind the jaw, sweeping down the neck
+    t = i / 6
+    root = H(0.05 + 0.045 * np.sin(3.14 * t * 0.8 + 0.4), -0.055 + 0.15 * t, -0.125 - 0.01 * t)
+    out = V(0.45 + 0.25 * t, 0.15 + 0.5 * t, -0.85)
+    out /= np.linalg.norm(out)
+    RUFF.append((root, root + out * (0.075 + 0.03 * _rng.rand()), 0.03 + 0.006 * _rng.rand()))
+for x0, L in ((0.0, 0.075), (0.03, 0.06), (0.055, 0.045)):   # throat tuft over the shirt neckline
+    root = H(x0, -0.035 + x0 * 0.5, -0.175)
+    out = V(0.25 * x0 / 0.055, -0.45, -0.9)
+    out /= np.linalg.norm(out)
+    RUFF.append((root, root + out * L, 0.03))
 
 
 def ruff_sdf(p):
@@ -115,13 +128,19 @@ def head_color(p, n):
     stripe_ch = (s_ch > 0.3 + 0.7 * tap_c + brk) & (x > 0.07) & (y > -0.11) & (y < 0.05) & (z <= -0.03 - 0.5 * np.clip(y, 0, 1)) & (z > -0.11)
     # forehead centre marks
     s_fh = np.sin(y * 165.0 - x * 70 + 0.6)
-    stripe_fh = (s_fh > 0.25 + 14.0 * np.clip(x - 0.034, 0, 1) + 0.5 * (x < 0.005)) & (y > -0.1) & (y < 0.06) & (z > 0.045)
+    stripe_fh = (s_fh > 0.05 + 9.0 * np.clip(x - 0.05, 0, 1) + 0.5 * (x < 0.004)) & (y > -0.14) & (y < 0.06) & (z > 0.045) & (x < 0.05)
+    # temple flicks from the outer eye corner, and short cheek bars on the white of the face (front-facing)
+    fz = z + 0.55 * (x - 0.085)
+    stripe_tm = (np.sin(fz * 300.0 + 0.8) > 0.45 + 22.0 * np.clip(0.078 - x, 0, 1) + brk * 0.5) & (y < -0.085) & (y > -0.15) & (z > -0.045) & (z < 0.05) & (x > 0.07)
+    stripe_fh |= stripe_tm
     stripe_nk = neck & ~bib & (np.sin(z * 215.0 + wob) > 0.4 + brk)
     wrinkle = (np.abs(np.sin((y - x * 0.9) * 290.0)) < 0.13) & (x > 0.012) & (x < 0.04 - 0.25 * (-(y + 0.15))) & (y < -0.15) & (y > -0.215) & (z > -0.02)
-    stripe = stripe_top | stripe_ch | stripe_fh | stripe_nk | wrinkle
+    # back of the skull: short horizontal bars either side of the spine line
+    stripe_bk = (np.sin(z * 150.0 + wob + 0.5) > 0.5 + brk + 18.0 * np.clip(0.03 - x, 0, 1) + 9.0 * np.clip(x - 0.085, 0, 1)) & (y > 0.085) & (z > -0.04) & (z < 0.1)
+    stripe = stripe_bk | stripe_top | stripe_ch | stripe_fh | stripe_nk | wrinkle
     col[stripe] = NAVY
     # eye liner + tear line
-    liner = np.abs(length(q - V(0.060, -0.146, 0.016)) - 0.0235) < 0.005
+    liner = np.abs(length(q - V(0.060, -0.146, 0.016)) - 0.0235) < 0.0068
     col[liner & (y < -0.12)] = NAVY
     tear = (np.abs(x - 0.052 - 0.35 * (-(y + 0.15))) < 0.0045) & (y < -0.158) & (y > -0.2) & (z > -0.03)
     col[tear] = NAVY
@@ -172,7 +191,7 @@ def ruff_color(p, n):
     col = np.tile(WHITE, (len(p), 1))
     s = np.sin((q[:, 2] - q[:, 1] * 0.7) * 235.0 + noise3(p, 14.0, 11) * 0.9 + 1.0)
     col[(s > 0.68) & (q[:, 0] > 0.105)] = NAVY
-    upper = q[:, 2] > 0.0 + noise3(p, 60, 2) * 0.012
+    upper = (q[:, 2] > 0.0 + noise3(p, 60, 2) * 0.012) | ((q[:, 2] < -0.125) & (q[:, 1] > 0.0) & (q[:, 0] > 0.05))   # back-of-neck tufts are orange
     col[upper & ~((s > 0.68))] = ORANGE
     return col
 
@@ -264,7 +283,7 @@ def build_head():
     ears.data.materials.append(image_material("M_Ears", bake_position_texture(ears, ear_color, 512)))
     out["Ears"] = (ears, "ears")
 
-    ruff = sdf_object("FurRuff", ruff_sdf, (H(-0.26, -0.16, -0.2), H(0.26, 0.14, 0.12)), 0.003, tris=14000)
+    ruff = sdf_object("FurRuff", ruff_sdf, (H(-0.26, -0.2, -0.3), H(0.26, 0.16, 0.12)), 0.003, tris=18000)
     unwrap(ruff)
     ruff.data.materials.append(image_material("M_Fur", bake_position_texture(ruff, ruff_color, 1024)))
     out["FurRuff"] = (ruff, "ruff")

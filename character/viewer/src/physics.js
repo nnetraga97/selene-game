@@ -12,7 +12,7 @@ const SPRINGS = {
 // [bone, offset along bone, radius, sideways (+ = his left), forward]
 const BODY = [['chest', 0.12, 0.185], ['spine', 0.08, 0.17], ['hips', 0.02, 0.185], ['neck', 0.05, 0.125]];
 const ROPES = [
-  { prefix: 'cable', anchor: 'cable_anchor', length: 0.7, sag: [0.2, 0.12], damp: 0.985,
+  { prefix: 'cable', home: ['chest', 0.55, 0, -0.83, 9], anchor: 'cable_anchor', length: 0.7, sag: [0.2, 0.12], damp: 0.985,
     col: BODY.concat([['upperarmL', 0.1, 0.095], ['upperarmL', 0.24, 0.09], ['forearmL', 0.08, 0.085],
       ['chest', 0.1, 0.155, 0.085, -0.01], ['spine', 0.1, 0.15, 0.09, -0.01], ['spine', 0.0, 0.15, 0.085, 0.0], ['thighL', 0.05, 0.135]]) },   // jacket back and left side
   { prefix: 'wire', anchor: 'wire_anchor', length: 0.36, sag: [0.02, 0.08], damp: 0.97,
@@ -31,6 +31,7 @@ class Rope {
     this.pts = this.bones.map(() => new THREE.Vector3()).concat([new THREE.Vector3()]);
     this.prev = this.pts.map(() => new THREE.Vector3());
     this.col = cfg.col.map(([n, y, r, x = 0, z = 0]) => ({ bone: get(n), x, y, z, r })).filter((c) => c.bone);
+    this.home = cfg.home ? get(cfg.home[0]) : null;
     this.init = false;
   }
 
@@ -45,8 +46,12 @@ class Rope {
       for (let i = 0; i <= n; i++) { const s = Math.sin(Math.PI * i / n); pts[i].lerpVectors(a, b, i / n); pts[i].y -= s * cfg.sag[0]; pts[i].z -= s * cfg.sag[1]; prev[i].copy(pts[i]); }
       this.init = true;
     }
+    // optional bias toward a "home" side of a bone, so a swing cannot leave the rope draped across the wrong side of the body
+    let hx = 0, hy = 0, hz = 0;
+    if (this.home) { v3.set(cfg.home[1], cfg.home[2], cfg.home[3]).transformDirection(this.home.matrixWorld); hx = v3.x * h * h; hy = v3.y * h * h; hz = v3.z * h * h; }
     for (let i = 1; i < n; i++) {
-      const p = pts[i], pr = prev[i];
+      const p = pts[i], pr = prev[i], hw = cfg.home ? cfg.home[4] * Math.sin(Math.PI * i / n) : 0;
+      p.x += hx * hw; p.y += hy * hw; p.z += hz * hw;
       const vx = (p.x - pr.x) * cfg.damp, vy = (p.y - pr.y) * cfg.damp, vz = (p.z - pr.z) * cfg.damp;
       pr.copy(p); p.x += vx; p.y += vy - 9.8 * h * h; p.z += vz;
     }
@@ -57,6 +62,12 @@ class Rope {
         v3.subVectors(q, p); const d = v3.length() || 1e-6, diff = (d - this.seg) / d;
         const w0 = i === 0 ? 0 : 0.5, w1 = i + 1 === n ? 0 : 0.5, sc = (w0 + w1) ? 1 / (w0 + w1) : 0;
         p.addScaledVector(v3, diff * w0 * sc); q.addScaledVector(v3, -diff * w1 * sc);
+      }
+      if (this.home) {
+        // the rope may not pass to the far side of the body: each point stays on the anchors' side of the home bone's X axis
+        const e = this.home.matrixWorld.elements, il = 1 / Math.hypot(e[0], e[1], e[2]), nx = e[0] * il, ny = e[1] * il, nz = e[2] * il;
+        const lx = (p) => (p.x - e[12]) * nx + (p.y - e[13]) * ny + (p.z - e[14]) * nz, sx = lx(a), ax = lx(b);
+        for (let i = 1; i < n; i++) { const p = pts[i], min = Math.min(sx + (ax - sx) * i / n, sx) - 0.07, d = min - lx(p); if (d > 0) { p.x += nx * d; p.y += ny * d; p.z += nz * d; } }
       }
       if (it % 3 === 0) for (const c of this.col) {
         v3.set(c.x, c.y, c.z).applyMatrix4(c.bone.matrixWorld);

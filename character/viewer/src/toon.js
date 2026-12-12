@@ -1,8 +1,23 @@
 import * as THREE from 'three';
 
-// two flat tones with a cool-violet shadow, like cel paint
-const ramp = new THREE.DataTexture(new Uint8Array([150, 132, 170, 255, 150, 132, 170, 255, 255, 255, 255, 255, 255, 255, 255, 255]), 4, 1, THREE.RGBAFormat);
+// three flat tones with a cool-violet shadow, like cel paint: shadow, a narrow half-tone, light
+const R = [150, 132, 170], M = [212, 200, 226], L = [255, 255, 255];
+const ramp = new THREE.DataTexture(new Uint8Array([R, R, R, R, M, L, L, L].flatMap((c) => [...c, 255])), 8, 1, THREE.RGBAFormat);
 ramp.minFilter = ramp.magFilter = THREE.NearestFilter; ramp.needsUpdate = true;
+
+// hard rim light on edges that face up and away, plus a hard highlight on glossy parts (the key light rides with the camera)
+function stylise(m, gloss) {
+  m.onBeforeCompile = (s) => {
+    s.fragmentShader = s.fragmentShader.replace('#include <opaque_fragment>', `
+      vec3 tn = normalize(normal), tv = normalize(vViewPosition);
+      float rim = (1.0 - clamp(dot(tn, tv), 0.0, 1.0)) * smoothstep(-0.15, 0.55, tn.y + tn.x * 0.35);
+      outgoingLight += diffuseColor.rgb * step(0.6, rim) * 0.34;
+      float sp = dot(tn, normalize(normalize(vec3(-0.45, 0.65, 0.6)) + tv));
+      outgoingLight += vec3(1.0, 0.97, 0.9) * step(${(1 - 0.05 * gloss).toFixed(3)}, sp) * ${(0.55 * Math.min(gloss, 1)).toFixed(2)};
+      #include <opaque_fragment>`);
+  };
+  m.customProgramCacheKey = () => 'toon' + gloss;
+}
 
 export function toonify(root, { outline = 0.0035 } = {}) {
   const outlines = [];
@@ -12,6 +27,7 @@ export function toonify(root, { outline = 0.0035 } = {}) {
     const m = new THREE.MeshToonMaterial({ color: src.color, map: src.map, gradientMap: ramp, side: src.side,
       emissive: src.emissive, emissiveIntensity: src.emissiveIntensity, emissiveMap: src.emissiveMap });
     m.name = src.name;
+    stylise(m, src.roughness < 0.4 ? 1 : src.roughness < 0.56 ? 0.6 : 0);
     o.material = m;
     if (o.userData.noOutline || /Whisker/.test(o.name) || new URLSearchParams(location.search).get('nohull')?.split(',').includes(o.name)) return;
     const hasCol = !!o.geometry.attributes.color;
