@@ -56,7 +56,7 @@ mixer.addEventListener('finished', () => play('Idle', { fade: 0.01 }));
 let center = new THREE.Vector3(0, 1.02, 0), size = 1;
 if (q.has('focus')) { const [x, y, z, s] = q.get('focus').split(',').map(Number); center.set(x, y, z); size = s; }
 
-const views = { front: [0, 0.1, 1], left: [1, 0.05, 0.02], back: [0, 0.1, -1], right: [-1, 0.05, 0.02], fl: [0.7, 0.2, 0.7], fr: [-0.7, 0.2, 0.7], br: [-0.7, 0.25, -0.75], poster: [0.42, 0.06, -0.9], top: [0.01, 1, 0.3], cam: [0.12, 0.12, -1] };
+const views = { front: [0, 0.1, 1], left: [1, 0.05, 0.02], back: [0, 0.1, -1], right: [-1, 0.05, 0.02], fl: [0.7, 0.2, 0.7], fr: [-0.7, 0.2, 0.7], br: [-0.7, 0.25, -0.75], poster: [0.58, 0.06, -0.8], top: [0.01, 1, 0.3], cam: [0.12, 0.12, -1] };
 // ?follow=handR&size=0.25 centres every view on a bone (for close-ups of a moving character)
 const followBone = q.has('follow') ? gltf.scene.getObjectByName(q.get('follow')) : null;
 if (followBone && q.has('size')) size = +q.get('size');

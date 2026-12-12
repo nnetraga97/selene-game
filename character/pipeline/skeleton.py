@@ -54,8 +54,8 @@ def palm_center(s):
 BAT_LEN, BAT_KNOB = 0.86, 0.15   # total length, length behind the palm
 
 # cable: back of collar -> gauntlet dial
-CABLE_START = V(0.105, 0.095, 1.45)
-CABLE_N, CABLE_LEN = 10, 0.80
+CABLE_START = V(0.178, 0.128, 1.42)      # back of the left shoulder, clear of the back artwork
+CABLE_N, CABLE_LEN = 14, 0.70
 _cd = (J["wrist"] + V(0, 0.05, 0)) - CABLE_START
 CABLE_DIR = _cd / np.linalg.norm(_cd)
 CABLE_ANCHOR = J["wrist"] + V(-0.035, 0.04, 0.04)
@@ -117,8 +117,8 @@ def bones():
         B.append(("collar." + S, V(0.07 * s, 0.02, 1.50), V(0.13 * s, 0.0, 1.56), "chest", True, up))
     B.append(("hemB.C", V(0, 0.135, 1.25), V(0, 0.185, 1.08), "chest", True, V(0, 1, 0)))
     # hanging props
-    B.append(("canisters", V(-0.165, -0.075, 1.03), V(-0.175, -0.085, 0.86), "hips", True, fw))
-    B.append(("charm", V(0.17, -0.06, 1.03), V(0.18, -0.07, 0.80), "hips", True, fw))
+    B.append(("canisters", V(-0.155, 0.10, 1.04), V(-0.176, 0.127, 0.83), "hips", True, fw))
+    B.append(("charm", V(0.172, -0.06, 1.035), V(0.2, -0.088, 0.735), "hips", True, fw))
     B.append(("strap", V(-0.06, 0.125, 1.02), V(-0.065, 0.14, 0.86), "hips", True, V(0, 1, 0)))
     pc = palm_center(-1)
     B.append(("bat", pc - SIDE * BAT_KNOB, pc + SIDE * (BAT_LEN - BAT_KNOB), "hand.R", True, up))

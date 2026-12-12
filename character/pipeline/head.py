@@ -101,22 +101,22 @@ def head_color(p, n):
     neck = z < -0.118                                    # below the jaw: orange with a white bib at the front
     bib = neck & (x < 0.048 + fine * 2) & (y < 0.02)
     col[neck & ~bib] = ORANGE * 0.94
-    # stripes: thin, tapered at both ends, broken up by low-frequency noise
+    # stripes: bold, tapered at both ends, broken up by low-frequency noise
     theta = np.arctan2(x, z + 0.03)
     wob = noise3(p, 14.0, 11) * 1.3
     brk = np.clip(noise3(p, 7.0, 31) - 0.25, 0, 1) * 0.9
     s_top = np.sin(y * 168.0 + 2.0 * np.sin(theta * 2.2) + wob)
     taper = np.clip(1 - (theta - 0.12) / 0.4, 0, 1) + np.clip((theta - 1.75) / 0.5, 0, 1)
-    stripe_top = (s_top > 0.5 + 0.55 * taper + brk + 0.8 * np.clip((y - 0.085) / 0.05, 0, 1)) & (theta > 0.12) & (y > -0.1) & (z > -0.03 - 0.5 * np.clip(y, 0, 1))
+    stripe_top = (s_top > 0.2 + 0.75 * taper + brk + 0.8 * np.clip((y - 0.085) / 0.05, 0, 1)) & (theta > 0.12) & (y > -0.1) & (z > -0.03 - 0.5 * np.clip(y, 0, 1))
     # cheek stripes sweep down and back from the eye
     cz = z - y * 0.7
     s_ch = np.sin(cz * 235.0 + wob * 0.7 + 1.0)
     tap_c = np.clip((0.085 - x) / 0.02, 0, 1) + np.clip((-0.085 - y) / 0.03, 0, 1)
-    stripe_ch = (s_ch > 0.55 + 0.5 * tap_c + brk) & (x > 0.07) & (y > -0.11) & (y < 0.05) & (z <= -0.03 - 0.5 * np.clip(y, 0, 1)) & (z > -0.11)
+    stripe_ch = (s_ch > 0.3 + 0.7 * tap_c + brk) & (x > 0.07) & (y > -0.11) & (y < 0.05) & (z <= -0.03 - 0.5 * np.clip(y, 0, 1)) & (z > -0.11)
     # forehead centre marks
     s_fh = np.sin(y * 165.0 - x * 70 + 0.6)
     stripe_fh = (s_fh > 0.25 + 14.0 * np.clip(x - 0.034, 0, 1) + 0.5 * (x < 0.005)) & (y > -0.1) & (y < 0.06) & (z > 0.045)
-    stripe_nk = neck & ~bib & (np.sin(z * 215.0 + wob) > 0.62 + brk)
+    stripe_nk = neck & ~bib & (np.sin(z * 215.0 + wob) > 0.4 + brk)
     wrinkle = (np.abs(np.sin((y - x * 0.9) * 290.0)) < 0.13) & (x > 0.012) & (x < 0.04 - 0.25 * (-(y + 0.15))) & (y < -0.15) & (y > -0.215) & (z > -0.02)
     stripe = stripe_top | stripe_ch | stripe_fh | stripe_nk | wrinkle
     col[stripe] = NAVY

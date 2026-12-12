@@ -7,13 +7,14 @@ const SPRINGS = {
   'hemB.L': { len: 0.18, stiff: 70, drag: 0.12, grav: 1.2 }, 'hemB.R': { len: 0.18, stiff: 70, drag: 0.12, grav: 1.2 }, 'hemB.C': { len: 0.18, stiff: 70, drag: 0.12, grav: 1.2 },
   'hemF.L': { len: 0.17, stiff: 80, drag: 0.14, grav: 1.2 }, 'hemF.R': { len: 0.17, stiff: 80, drag: 0.14, grav: 1.2 },
   'collar.L': { len: 0.08, stiff: 300, drag: 0.25, grav: 0 }, 'collar.R': { len: 0.08, stiff: 300, drag: 0.25, grav: 0 },
-  canisters: { len: 0.17, stiff: 18, drag: 0.05, grav: 6, col: 'R' }, charm: { len: 0.23, stiff: 10, drag: 0.035, grav: 7, col: 'L' }, strap: { len: 0.16, stiff: 14, drag: 0.06, grav: 5, col: 'LR' },
+  canisters: { len: 0.21, stiff: 18, drag: 0.05, grav: 6, col: 'R' }, charm: { len: 0.3, pad: 0.012, stiff: 10, drag: 0.035, grav: 7, col: 'L' }, strap: { len: 0.16, stiff: 14, drag: 0.06, grav: 5, col: 'LR' },
 };
-// [bone, offset along bone, radius]
+// [bone, offset along bone, radius, sideways (+ = his left), forward]
 const BODY = [['chest', 0.12, 0.185], ['spine', 0.08, 0.17], ['hips', 0.02, 0.185], ['neck', 0.05, 0.125]];
 const ROPES = [
-  { prefix: 'cable', anchor: 'cable_anchor', length: 0.8, sag: [0.2, 0.12], damp: 0.985,
-    col: BODY.concat([['upperarmL', 0.1, 0.085], ['upperarmL', 0.24, 0.08], ['forearmL', 0.08, 0.085]]) },
+  { prefix: 'cable', anchor: 'cable_anchor', length: 0.7, sag: [0.2, 0.12], damp: 0.985,
+    col: BODY.concat([['upperarmL', 0.1, 0.095], ['upperarmL', 0.24, 0.09], ['forearmL', 0.08, 0.085],
+      ['chest', 0.1, 0.155, 0.085, -0.01], ['spine', 0.1, 0.15, 0.09, -0.01], ['spine', 0.0, 0.15, 0.085, 0.0], ['thighL', 0.05, 0.135]]) },   // jacket back and left side
   { prefix: 'wire', anchor: 'wire_anchor', length: 0.36, sag: [0.02, 0.08], damp: 0.97,
     col: BODY.concat([['head', 0.17, 0.17], ['head', 0.05, 0.13]]) },
 ];
@@ -29,7 +30,7 @@ class Rope {
     this.seg = cfg.length / Math.max(this.bones.length, 1);
     this.pts = this.bones.map(() => new THREE.Vector3()).concat([new THREE.Vector3()]);
     this.prev = this.pts.map(() => new THREE.Vector3());
-    this.col = cfg.col.map(([n, y, r]) => ({ bone: get(n), y, r })).filter((c) => c.bone);
+    this.col = cfg.col.map(([n, y, r, x = 0, z = 0]) => ({ bone: get(n), x, y, z, r })).filter((c) => c.bone);
     this.init = false;
   }
 
@@ -58,7 +59,7 @@ class Rope {
         p.addScaledVector(v3, diff * w0 * sc); q.addScaledVector(v3, -diff * w1 * sc);
       }
       if (it % 3 === 0) for (const c of this.col) {
-        v3.set(0, c.y, 0).applyMatrix4(c.bone.matrixWorld);
+        v3.set(c.x, c.y, c.z).applyMatrix4(c.bone.matrixWorld);
         for (let i = 1; i < n; i++) { const p = pts[i]; const dx = p.x - v3.x, dy = p.y - v3.y, dz = p.z - v3.z; const d = Math.hypot(dx, dy, dz); if (d < c.r) { const k = c.r / (d || 1e-6); p.set(v3.x + dx * k, v3.y + dy * k, v3.z + dz * k); } }
       }
     }
@@ -135,7 +136,7 @@ export class Physics {
             v4.set(0, c.y, 0).applyMatrix4(c.bone.matrixWorld);
             for (const f of [1, 0.55]) {                         // tip and mid-point against leg spheres
               const px = head.x + (s.cur.x - head.x) * f - v4.x, py = head.y + (s.cur.y - head.y) * f - v4.y, pz = head.z + (s.cur.z - head.z) * f - v4.z;
-              const d = Math.hypot(px, py, pz), rr = c.r + 0.03;
+              const d = Math.hypot(px, py, pz), rr = c.r + (cfg.pad ?? 0.03);
               if (d < rr) { const k = (rr - d) / (d || 1e-6) / f; s.cur.x += px * k; s.cur.y += py * k; s.cur.z += pz * k; }
             }
           }

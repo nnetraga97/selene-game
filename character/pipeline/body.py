@@ -277,13 +277,14 @@ def jacket_color(p, n):
     stitch = (np.abs(z - 1.137) < 0.0025) & (np.sin(np.arctan2(p[:, 0], p[:, 1]) * 120) > 0.0)
     col[stitch] = srgb("#8A744A")
     # back panel
-    back = (n[:, 1] > 0.25) & (np.abs(x) < 0.16)
-    rgba = decals.sample(_BACK, (0.15 - x) / 0.30, (z - 1.105) / 0.42)
+    back = (n[:, 1] > 0.05) & (np.abs(x) < 0.18)
+    rgba = decals.sample(_BACK, (0.172 - x) / 0.344, (z - 1.10) / 0.44)
     rgba[~back, 3] = 0
     col = decals.composite(col, rgba)
     # left sleeve patches (outer face of left upper arm)
-    left = (x > 0.14) & ((n @ ARM_OUT) > 0.2)
-    rgba = decals.sample(_SLEEVE, ((y - 0.027) + 0.062) / 0.124, 1.0 - (t + 0.03) / 0.29)
+    face = ARM_OUT * 0.8 + V(0, 0.6, 0)                                 # outer-back of the sleeve, toward a viewer behind his left shoulder
+    left = (x > 0.14) & ((n @ face) > 0.25)
+    rgba = decals.sample(_SLEEVE, ((y - 0.062) + 0.062) / 0.124, 1.0 - (t + 0.03) / 0.29)
     rgba[~left, 3] = 0
     col = decals.composite(col, rgba)
     # collar lining + snaps
@@ -383,37 +384,49 @@ def boots_color(p, n):
 
 
 # ---------------- hanging props ----------------
+# two canisters clipped to the belt over the right-back hip: (centre, yaw so the flat face lies against the hip)
+CANS = ((V(-0.146, 0.150, 0.905), 50.0), (V(-0.205, 0.104, 0.90), 68.0))
+CAN_HALF = V(0.031, 0.026, 0.082)
+
+
+def _can_local(p, i):
+    c, yaw = CANS[i]
+    return (p - c) @ rot_matrix(0, 0, yaw)          # world -> canister-local (x across, y out, z up)
+
+
 def canisters_sdf(p):
     d = np.full(len(p), 1e3)
-    for i, c in enumerate((V(-0.148, -0.092, 0.935), V(-0.196, -0.066, 0.93))):
-        R = rot_matrix(0, 0, -28)
-        b = box(p, c, V(0.023, 0.02, 0.062), 0.008, R)
-        b = smin(b, box(p, c + V(0, 0, 0.068), V(0.016, 0.014, 0.012), 0.005, R), 0.004)
-        b = smin(b, capsule(p, c + V(0, 0, 0.075), c + V(0.004, 0.012, 0.12), 0.0045), 0.003)   # clip strap
+    for i, (c, yaw) in enumerate(CANS):
+        R = rot_matrix(0, 0, yaw)
+        b = box(p, c, CAN_HALF, 0.01, R)
+        b = smin(b, box(p, c + V(0, 0, 0.092), V(0.021, 0.018, 0.014), 0.006, R), 0.005)          # cap
+        b = smin(b, capsule(p, c + V(0, 0, 0.1), c + V(0.03, -0.035, 0.15) * V(1 if i == 0 else 0.4, 1, 1), 0.0055), 0.003)   # clip strap up to the belt
         d = np.minimum(d, b)
     return d
 
 
 def canisters_color(p, n):
-    z = p[:, 2]
-    k = np.clip((z - 0.875) / 0.12, 0, 1)[:, None]
+    l0, l1 = _can_local(p, 0), _can_local(p, 1)
+    first = box(p, CANS[0][0], CAN_HALF, 0.01, rot_matrix(0, 0, CANS[0][1])) < box(p, CANS[1][0], CAN_HALF, 0.01, rot_matrix(0, 0, CANS[1][1]))
+    l = np.where(first[:, None], l0, l1)
+    k = np.clip((l[:, 2] + 0.08) / 0.16, 0, 1)[:, None]
     a = srgb("#F6C62A") * (1 - k) + srgb("#F0661C") * k
     b = srgb("#F06AB4") * (1 - k) + srgb("#B23CC8") * k
-    first = (p[:, 0] > -0.172 + (p[:, 1] + 0.079) * 0.4)
     col = np.where(first[:, None], a, b)
-    col[np.abs(z - 0.935) < 0.022] = srgb("#2A1B2A")
-    col[(np.abs(z - 0.935) < 0.016) & (np.sin(p[:, 0] * 520 + p[:, 1] * 300) > 0.2)] = srgb("#E9E2D0")
-    col[z > 0.992] = srgb("#2A1B2A")
+    band = np.abs(l[:, 2] + 0.004) < 0.034                                # dark label band with a pale barcode
+    col[band] = srgb("#2A1B2A")
+    col[band & (np.abs(l[:, 2] + 0.004) < 0.025) & (np.sin(l[:, 0] * 520) > 0.1) & (np.abs(l[:, 0]) < 0.022)] = srgb("#E9E2D0")
+    col[l[:, 2] > 0.074] = srgb("#2A1B2A")                                # cap and clip
     return col
 
 
 def charm_sdf(p):
-    a, b = V(0.174, -0.066, 0.99), V(0.186, -0.078, 0.80)
-    d = round_cone(p, a, b, 0.012, 0.014)
+    a, b = V(0.182, -0.070, 0.985), V(0.200, -0.088, 0.735)
+    d = round_cone(p, a, b, 0.0155, 0.0175)
     for e, sg in ((a, 1), (b, -1)):
-        for o in (V(0.012, 0.006, 0), V(-0.012, -0.006, 0)):
-            d = smin(d, sphere(p, e + o + V(0, 0, 0.004 * sg), 0.0165), 0.01)
-    d = smin(d, capsule(p, a + V(0, 0, 0.01), V(0.17, -0.06, 1.035), 0.004), 0.004)
+        for o in (V(0.016, 0.008, 0), V(-0.016, -0.008, 0)):
+            d = smin(d, sphere(p, e + o + V(0, 0, 0.005 * sg), 0.0215), 0.012)
+    d = smin(d, capsule(p, a + V(0, 0, 0.012), V(0.172, -0.06, 1.035), 0.0045), 0.004)
     return d
 
 
@@ -531,8 +544,8 @@ def build_body():
     part("Pants", pants_sdf, (V(-0.3, -0.17, 0.19), V(0.3, 0.19, 1.1)), 0.0045, 26000, pants_color, 1024, ["hips", "thigh.L", "thigh.R", "shin.L", "shin.R"])
     part("Belt", belt_sdf, (V(-0.22, -0.16, 0.97), V(0.22, 0.19, 1.1)), 0.0025, 10000, belt_color, 512, "hips", rough=0.5)
     part("Boots", boots_sdf, (V(-0.24, -0.26, -0.02), V(0.24, 0.15, 0.32)), 0.004, 16000, boots_color, 512, ["shin.L", "shin.R", "foot.L", "foot.R", "toe.L", "toe.R"], rough=0.5)
-    part("Canisters", canisters_sdf, (V(-0.26, -0.14, 0.84), V(-0.1, -0.02, 1.08)), 0.002, 6000, canisters_color, 512, "canisters", rough=0.35)
-    ob = sdf_object("Charm", charm_sdf, (V(0.13, -0.12, 0.76), V(0.23, -0.02, 1.06)), 0.002, tris=3000)
+    part("Canisters", canisters_sdf, (V(-0.29, 0.02, 0.79), V(-0.07, 0.22, 1.08)), 0.002, 7000, canisters_color, 512, "canisters", rough=0.35)
+    ob = sdf_object("Charm", charm_sdf, (V(0.13, -0.14, 0.69), V(0.25, -0.02, 1.06)), 0.002, tris=3000)
     ob.data.materials.append(image_material("M_Bone", color=lin("#EADFB8"), rough=0.6))
     out["Charm"] = (ob, "charm")
     ob = sdf_object("Strap", strap_sdf, (V(-0.1, 0.1, 0.83), V(-0.02, 0.17, 1.05)), 0.002, tris=1200)
