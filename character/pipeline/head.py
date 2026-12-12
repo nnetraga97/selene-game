@@ -98,6 +98,9 @@ def head_color(p, n):
     w |= (z < -0.085) & (y < 0.03 + fine)                                                  # throat / neck front
     w &= ~((y > 0.02) & (z > -0.11 - 0.4 * (y - 0.02)))                                    # keep back of neck orange
     col[w] = WHITE
+    neck = z < -0.118                                    # below the jaw: orange with a white bib at the front
+    bib = neck & (x < 0.048 + fine * 2) & (y < 0.02)
+    col[neck & ~bib] = ORANGE * 0.94
     # stripes: thin, tapered at both ends, broken up by low-frequency noise
     theta = np.arctan2(x, z + 0.03)
     wob = noise3(p, 14.0, 11) * 1.3
@@ -111,9 +114,11 @@ def head_color(p, n):
     tap_c = np.clip((0.085 - x) / 0.02, 0, 1) + np.clip((-0.085 - y) / 0.03, 0, 1)
     stripe_ch = (s_ch > 0.55 + 0.5 * tap_c + brk) & (x > 0.07) & (y > -0.11) & (y < 0.05) & (z <= -0.03 - 0.5 * np.clip(y, 0, 1)) & (z > -0.11)
     # forehead centre marks
-    s_fh = np.sin(y * 150.0 + x * 55 + 1.5)
-    stripe_fh = (s_fh > 0.62 + 6.0 * np.abs(x - 0.022)) & (y > -0.095) & (y < 0.05) & (z > 0.05) & (x > 0.006)
-    stripe = stripe_top | stripe_ch | stripe_fh
+    s_fh = np.sin(y * 165.0 - x * 70 + 0.6)
+    stripe_fh = (s_fh > 0.25 + 14.0 * np.clip(x - 0.034, 0, 1) + 0.5 * (x < 0.005)) & (y > -0.1) & (y < 0.06) & (z > 0.045)
+    stripe_nk = neck & ~bib & (np.sin(z * 215.0 + wob) > 0.62 + brk)
+    wrinkle = (np.abs(np.sin((y - x * 0.9) * 290.0)) < 0.13) & (x > 0.012) & (x < 0.04 - 0.25 * (-(y + 0.15))) & (y < -0.15) & (y > -0.215) & (z > -0.02)
+    stripe = stripe_top | stripe_ch | stripe_fh | stripe_nk | wrinkle
     col[stripe] = NAVY
     # eye liner + tear line
     liner = np.abs(length(q - V(0.060, -0.146, 0.016)) - 0.0235) < 0.005
@@ -128,9 +133,9 @@ def head_color(p, n):
             dd = length(q[:, 1:] - cc[1:])
             col[(dd < 0.0032) & (x > 0.02) & (y < -0.19)] = NAVY
     # nose leather + lip line
-    nose = ellipsoid(q, V(0, -0.268, -0.012), (0.03, 0.02, 0.02)) < 0.0
-    col[nose] = PINK
-    col[nose & (z < -0.02)] = NAVY
+    nose = ellipsoid(q, V(0, -0.27, -0.012), (0.026, 0.018, 0.018)) < 0.0
+    col[nose] = srgb("#D9657C")
+    col[nose & (z < -0.019)] = NAVY
     philtrum = (x < 0.003) & (y < -0.245) & (z < -0.025) & (z > -0.075)
     col[philtrum] = NAVY
     lip = (np.abs(z + 0.079) < 0.004) & (y < -0.1)
