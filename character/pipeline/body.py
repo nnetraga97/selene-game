@@ -82,6 +82,23 @@ def arm_r_color(p, n):
     return col
 
 
+def upper_arms_sdf(p):
+    """Fur upper arms inside the sleeves, running past the elbow so no forearm ever shows an open end."""
+    q = mirror_x(p)
+    d = round_cone(q, SH + ARM_DIR * 0.03, EL, 0.060, 0.0545)
+    return smin(d, round_cone(q, EL, EL + FORE_DIR * 0.07, 0.0545, 0.05), 0.02)
+
+
+def upper_arms_color(p, n):
+    q = mirror_x(p)
+    t = (q - SH) @ ARM_DIR
+    col = np.tile(C_FUR, (len(p), 1))
+    s = np.sin(t * 135 + noise3(p, 16, 5) * 1.4)
+    outer = (q - SH - np.outer(t, ARM_DIR)) @ ARM_OUT
+    col[s > 0.62 + 0.5 * np.clip((0.012 - outer) / 0.03, 0, 1)] = NAVY
+    return col
+
+
 def wraps_sdf(p):
     q = mirror_x(p)
     t = (q - EL) @ FORE_DIR
@@ -492,6 +509,9 @@ def build_body():
     part("Gauntlet", gauntlet_sdf, (V(0.3, -0.15, 0.78), V(0.9, 0.15, 1.36)), 0.0028, 30000, gauntlet_color, 1024, ["forearm.L", "hand.L"] + fing("L"), rough=0.45)
     for ob, bone in gem_objects():
         out[ob.name] = (ob, bone)
+    lo, hi = np.minimum(SH, EL + FORE_DIR * 0.07) - 0.09, np.maximum(SH, EL) + 0.09
+    part("UpperArms", upper_arms_sdf, (V(-hi[0], lo[1], lo[2]), V(hi[0], hi[1], hi[2])), 0.004, 8000, upper_arms_color, 512,
+         ["upperarm.L", "upperarm.R", "forearm.L", "forearm.R"])
     part("Shirt", shirt_sdf, (V(-0.3, -0.16, 0.95), V(0.3, 0.2, 1.52)), 0.005, 12000, shirt_color, 512, ["hips", "spine", "chest", "clav.L", "clav.R", "upperarm.L", "upperarm.R"])
     hems = ["hemB.L", "hemB.R", "hemB.C", "hemF.L", "hemF.R", "collar.L", "collar.R"]
     part("Jacket", jacket_sdf, (V(-0.5, -0.2, 1.04), V(0.5, 0.26, 1.64)), 0.0035, 60000, jacket_color, 2048, ["spine", "chest", "clav.L", "clav.R", "upperarm.L", "upperarm.R"] + hems, double=True)

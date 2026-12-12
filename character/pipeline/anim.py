@@ -27,7 +27,8 @@ def pose(**kw):
     p = dict(
         root_pos=V(0, 0, 0), root_yaw=V(0),
         hips_pos=V(0, 0, 0), hips=V(0, 0, 0), spine=V(0, 0, 0), chest=V(0, 0, 0), neck=V(0, 0, 0), head=V(0, 0, 0),
-        jaw=V(0), ears=V(0, 0), blink=V(0), fw=V(0), clavL=V(0, 0, 0), clavR=V(0, 0, 0),
+        jaw=V(0), ears=V(0, 0), blink=V(0), fw=V(0), brow=V(0), snarl=V(0), gaze=V(0, 0),   # brow/snarl 0..1; gaze = yaw(+left), pitch(+up) in degrees
+        clavL=V(0, 0, 0), clavR=V(0, 0, 0),
         # right hand holds the bat: grip point (palm centre), bat direction, hand forward
         grip=V(-0.36, 0.05, 0.9), bat=V(-0.7, 0.4, -0.5), fwdR=V(0.2, -0.1, -1.0), poleR=V(-0.7, 0.6, 1.1),
         # left hand: wrist position, forward and palm normal; lgrip>0.5 snaps it onto the bat handle
@@ -95,6 +96,9 @@ def idle(t, dur):
     p["ears"] = V(-22 * tw, -8 * tw)
     p["jaw"] = V(1.5 + 1.5 * br)
     p["blink"] = V(max(np.exp(-((t - 1.1) / 0.055) ** 2), np.exp(-((t - 3.0) / 0.055) ** 2), np.exp(-((t - 3.22) / 0.05) ** 2)))
+    dart = 1 / (1 + np.exp(-(t - 1.15) / 0.03)) - 1 / (1 + np.exp(-(t - 3.05) / 0.03))   # eyes flick back toward the viewer between blinks
+    p["gaze"] = V(4 + 14 * dart, 2 * np.sin(w + 0.5))
+    p["brow"] = V(0.25 + 0.12 * dart)
     return p
 
 
@@ -187,6 +191,10 @@ def smash_fn():
         p["fw"] = V(1)
         squint = np.clip((t - 1.5) / 0.5, 0, 1) * np.clip((4.0 - t) / 0.5, 0, 1)
         p["blink"] = V(max(0.42 * squint, np.exp(-((t - 0.3) / 0.06) ** 2), np.exp(-((t - 4.7) / 0.06) ** 2)))
+        env = lambda a, b, c, d: float(np.clip((t - a) / (b - a), 0, 1) * np.clip((d - t) / (d - c), 0, 1))
+        p["gaze"] = V(4 + 18 * env(0.3, 0.42, 0.95, 1.2), -6 * env(1.5, 1.8, 2.9, 3.0) + 8 * env(2.96, 3.03, 3.7, 4.2))  # eyes lead the head turn, then stay on the target
+        p["brow"] = V(0.25 + 0.75 * env(0.35, 0.6, 3.9, 4.6))
+        p["snarl"] = V(0.25 * env(0.4, 0.7, 1.5, 1.9) + env(1.9, 2.3, 3.7, 4.3))
         return p
     return fn, 5.5
 
@@ -249,11 +257,18 @@ class Baker:
             self.fk(b, p[b])
         self.fk("clav.L", p["clavL"] * V(1, 1, -1))     # +roll = shrug up on both sides
         self.fk("clav.R", p["clavR"] * V(1, -1, 1))
-        self.local_x("jaw", float(p["jaw"][0]))
+        self.local_x("jaw", -float(p["jaw"][0]))            # bone X points to the character's right: negative opens
         self.local_x("ear.L", float(p["ears"][0]))
         self.local_x("ear.R", float(p["ears"][1]))
         for S in ("L", "R"):
             self.local_y("lid." + S, -58.0 * float(np.clip(p["blink"][0], 0, 1)))
+        bw, sn = float(np.clip(p["brow"][0], 0, 1)), float(np.clip(p["snarl"][0], 0, 1))
+        for S, s in (("L", 1), ("R", -1)):
+            self.fk("eye." + S, (-float(p["gaze"][1]), float(p["gaze"][0]), 0))
+            self.loc("brow." + S, V(-0.005 * s, -0.003, -0.012) * bw)       # down and in
+            self.fk("brow." + S, (6 * bw, 0, -16 * s * bw))                # inner end dips
+            self.loc("snarl." + S, V(0.004 * s, 0.004, 0.016) * sn)         # upper lip lifts off the canines
+            self.fk("snarl." + S, (-8 * sn, 0, 10 * s * sn))
         # right hand + bat
         bx, fy, nz = frame(p["bat"], p["fwdR"])
         wristR = p["grip"] - fy * PALM_F - nz * PALM_Z

@@ -2,7 +2,7 @@
 import bpy
 import numpy as np
 from mathutils import Matrix, Vector
-from skeleton import bones, jp, J, mx, ARM_F, PALM_N
+from skeleton import bones, jp, J, mx, ARM_F, PALM_N, FACE_RADIUS
 from meshing import activate
 
 
@@ -169,6 +169,12 @@ def bind_custom(ob, arm, kind):
         wh = sstep(1.56, 1.66, z)
         wc = 1 - sstep(1.49, 1.56, z)
         W = {"head": wh, "chest": wc, "neck": np.clip(1 - wh - wc, 0, 1)}
+        for nm, rad in FACE_RADIUS.items():               # soft blobs of skin that follow the face controls
+            for S, s in (("L", 1), ("R", -1)):
+                c = np.array(arm.data.bones[f"{nm}.{S}"].head_local)
+                w = np.exp(-(np.linalg.norm(co - c, axis=1) / rad) ** 2 * 2.2) * 0.95 * sstep(-0.012, 0.02, s * x)
+                W[f"{nm}.{S}"] = W["head"] * w
+                W["head"] = W["head"] * (1 - w)
     elif kind in ("ears", "ruff"):
         pre, lo, hi = ("ear", 0.0, 0.04) if kind == "ears" else ("ruff", 0.005, 0.075)
         W = {"head": np.zeros(len(co))}

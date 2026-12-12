@@ -275,7 +275,7 @@ def build_head():
         eye.data.materials.clear()
         unwrap(eye)
         eye.data.materials.append(image_material("M_Eye" + side, bake_position_texture(eye, eye_color(c), 256), rough=0.25))
-        out["Eye." + side] = (eye, "head")
+        out["Eye." + side] = (eye, "eye." + side)
 
     m_lid = image_material("M_Lids", color=lin("#B8480C"), rough=0.8, double=True)
 

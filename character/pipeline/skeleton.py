@@ -69,6 +69,11 @@ _wd = WIRE_ANCHOR - WIRE_START
 WIRE_DIR = _wd / np.linalg.norm(_wd)
 
 
+# face control bones: centre relative to the skull centre (left side), see rig.bind_custom for their falloff
+FACE = {"brow": V(0.054, -0.118, 0.046), "snarl": V(0.042, -0.222, -0.052)}
+FACE_RADIUS = {"brow": 0.047, "snarl": 0.036}
+
+
 def bones():
     """[(name, head, tail, parent, deform, roll_ref)]"""
     B = []
@@ -87,6 +92,10 @@ def bones():
         B.append(("ruff." + S, hs(r0), hs(r0 + V(0.075 * s, 0.07, -0.06)), "head", True, fw))
         ec, ef, eu, ea = eye_frame(s)
         B.append(("lid." + S, hs(ec), hs(ec + ea * 0.03), "head", True, eu))
+        B.append(("eye." + S, hs(ec), hs(ec + ef * 0.03), "head", True, eu))
+        for nm, c0 in FACE.items():                       # brow and upper-lip controls
+            c = HEAD_C + c0 * V(s, 1, 1)
+            B.append((f"{nm}.{S}", hs(c), hs(c + V(0, 0, 0.03)), "head", True, fw))
         B.append(("clav." + S, jp("clav", s), jp("shoulder", s), "chest", True, up))
         B.append(("upperarm." + S, jp("shoulder", s), jp("elbow", s), "clav." + S, True, V(0, 1, 0)))
         B.append(("forearm." + S, jp("elbow", s), jp("wrist", s), "upperarm." + S, True, V(0, 1, 0)))

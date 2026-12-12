@@ -37,6 +37,7 @@ async function loadModel() {
 }
 const gltf = await loadModel();
 scene.add(gltf.scene);
+if (q.has('hide')) for (const n of q.get('hide').split(',')) gltf.scene.traverse((o) => { if (o.isMesh && o.name.startsWith(n)) o.visible = false; });   // debugging aid
 if (!q.has('raw')) toonify(gltf.scene);
 const mixer = new THREE.AnimationMixer(gltf.scene);
 const clips = Object.fromEntries(gltf.animations.map((c) => [c.name, c]));
@@ -54,9 +55,15 @@ mixer.addEventListener('finished', () => play('Idle', { fade: 0.01 }));
 
 let center = new THREE.Vector3(0, 1.02, 0), size = 1;
 if (q.has('focus')) { const [x, y, z, s] = q.get('focus').split(',').map(Number); center.set(x, y, z); size = s; }
-const dist = size * (q.has('d') ? +q.get('d') : 4.6);
+
 const views = { front: [0, 0.1, 1], left: [1, 0.05, 0.02], back: [0, 0.1, -1], right: [-1, 0.05, 0.02], fl: [0.7, 0.2, 0.7], fr: [-0.7, 0.2, 0.7], br: [-0.7, 0.25, -0.75], poster: [0.42, 0.06, -0.9], top: [0.01, 1, 0.3], cam: [0.12, 0.12, -1] };
-function setView(name) { const v = new THREE.Vector3(...views[name]).normalize(); camera.position.copy(center).addScaledVector(v, dist); controls.target.copy(center); controls.update(); }
+// ?follow=handR&size=0.25 centres every view on a bone (for close-ups of a moving character)
+const followBone = q.has('follow') ? gltf.scene.getObjectByName(q.get('follow')) : null;
+if (followBone && q.has('size')) size = +q.get('size');
+// ?rel also turns the view with that bone, so "front" stays on the face whatever the body does
+gltf.scene.updateMatrixWorld(true);
+const followRest = followBone && q.has('rel') ? followBone.getWorldQuaternion(new THREE.Quaternion()).invert() : null;
+function setView(name) { if (followBone) followBone.getWorldPosition(center); const dist = size * (q.has('d') ? +q.get('d') : 4.6);  const v = new THREE.Vector3(...views[name]).normalize(); if (followRest) v.applyQuaternion(followBone.getWorldQuaternion(new THREE.Quaternion()).multiply(followRest)); camera.position.copy(center).addScaledVector(v, dist); controls.target.copy(center); controls.update(); }
 setView(q.get('view') || 'poster');
 
 // deterministic evaluation for screenshots: run animation + physics up to time t
