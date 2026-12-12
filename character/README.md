@@ -2,7 +2,7 @@
 
 A rigged, animated, cel-shaded character built entirely from code with Blender's Python module, exported as one GLB.
 
-- `out/tiger.glb` — the asset: 30 separate skinned meshes (head, jaw, ears, fur ruff, eyes, teeth, tongue, mouth interior, whiskers, jacket, shirt, pants, belt, boots, gauntlet, gems, right arm, wraps, bat, cable, canisters, bone charm, strap), a 77-bone skeleton, baked textures, and two clips: `Idle` (4 s loop, poster pose) and `HeavySmash` (5.5 s).
+- `out/tiger.glb` — the asset: 32 separate skinned meshes (head, jaw, ears, fur ruff, eyes, eyelids, teeth, tongue, mouth interior, whiskers, jacket, shirt, pants, belt, boots, gauntlet, gems, right arm, wraps, bat, cable, canisters, bone charm, strap), a 79-bone skeleton, baked textures, and two clips: `Idle` (4 s loop, poster pose) and `HeavySmash` (5.5 s).
 - `pipeline/` — the generator. Shapes are signed-distance fields meshed with marching cubes, textures are painted in object space and baked to UVs, skinning uses Blender's bone-heat weights, and animation is IK-driven poses baked at 30 fps.
 - `viewer/` — a small three.js viewer: toon shading with ink outlines, orbit controls, clip playback, and the runtime secondary motion (`src/physics.js`: spring bones for ears, fur, jacket hem, collar and hanging props, plus a two-ended verlet rope for the cable).
 - `preview/` — reference renders.

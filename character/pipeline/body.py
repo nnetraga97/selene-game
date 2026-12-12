@@ -69,9 +69,9 @@ def arm_r_color(p, n):
     col = np.tile(C_FUR, (len(p), 1))
     k = np.clip(t / L, 0, 1)[:, None]
     col = col * (1 - k) + C_FUR_Y * k
-    s = np.sin(t * 95 + noise3(p, 16, 3) * 1.6)
+    s = np.sin(t * 150 + noise3(p, 16, 3) * 1.4)
     outer = (q - EL - np.outer(t, FORE_DIR)) @ ARM_OUT
-    col[(s > 0.55) & (outer > -0.01) & (t < L - 0.02)] = NAVY
+    col[(s > 0.6 + 0.5 * np.clip((0.012 - outer) / 0.03, 0, 1)) & (t < L - 0.02)] = NAVY
     h = (q - WR) @ ARM_F
     glove = (h > -0.035) & (h < 0.098 + 0.004 * np.sin(q[:, 1] * 300))
     col[glove] = srgb("#5B4A4A")
@@ -158,17 +158,17 @@ def gauntlet_color(p, n):
 def gem_objects():
     """Emissive knuckle gems + wrist dial lens. Returns [(object, bone)]"""
     out = []
-    glow = image_material("M_Gem", color=lin("#C8F23C"), rough=0.2, emission=lin("#B6F23C"))
+    glow = image_material("M_Gem", color=lin("#B4F03C"), rough=0.2, emission=lin("#9CEB3C"))
     lens = image_material("M_Lens", color=lin("#7A3CC8"), rough=0.2, emission=lin("#8A3CE0"))
     dark = image_material("M_Dial", color=lin("#1E1422"), rough=0.4)
     n, f = PALM_N, ARM_F
     R = np.stack([-np.cross(f, n), f, n], 1)
     for i, nm in enumerate(FINGERS):
         a, b, c = hand_pts(1)[nm]
-        ctr = a - n * 0.026 + f * 0.004
-        ob = sdf_object("Gem_" + nm, lambda p, ctr=ctr: ellipsoid(p, ctr, (0.0125, 0.017, 0.008), R), (ctr - 0.03, ctr + 0.03), 0.0015, tris=500, smooth_iters=1)
+        ctr = (a + b) / 2 - n * 0.0235 + f * 0.004
+        ob = sdf_object("Gem_" + nm, lambda p, ctr=ctr: ellipsoid(p, ctr, (0.0125, 0.0185, 0.0075), R), (ctr - 0.03, ctr + 0.03), 0.0012, tris=600, smooth_iters=1)
         ob.data.materials.append(glow)
-        out.append((ob, "hand.L"))
+        out.append((ob, f"{nm}1.L"))
     # wrist dial on the outer/back side of the forearm
     dc = EL + FORE_DIR * 0.235 + ARM_OUT * 0.058 + V(0, 0.012, 0)
     ob = sdf_object("Dial", lambda p: cylinder(p, dc - ARM_OUT * 0.02, dc + ARM_OUT * 0.014, 0.036, 0.006), (dc - 0.06, dc + 0.06), 0.002, tris=1500, smooth_iters=1)

@@ -55,10 +55,10 @@ def jaw_sdf(p):
 
 def ear_sdf(p):
     q = mirror_x(p)
-    R = rot_matrix(-14, 30, 22)
-    c = H(0.102, 0.04, 0.102)
-    d = ellipsoid(q, c, (0.04, 0.017, 0.046), R)
-    d = smax(d, -ellipsoid(q, c + R @ V(0, -0.02, 0.003), (0.03, 0.017, 0.035), R), 0.01)
+    R = rot_matrix(-16, 32, 24)
+    c = H(0.1, 0.048, 0.096)
+    d = ellipsoid(q, c, (0.034, 0.015, 0.039), R)
+    d = smax(d, -ellipsoid(q, c + R @ V(0, -0.019, 0.002), (0.027, 0.016, 0.031), R), 0.012)
     return d
 
 
@@ -98,18 +98,21 @@ def head_color(p, n):
     w |= (z < -0.085) & (y < 0.03 + fine)                                                  # throat / neck front
     w &= ~((y > 0.02) & (z > -0.11 - 0.4 * (y - 0.02)))                                    # keep back of neck orange
     col[w] = WHITE
-    # stripes
+    # stripes: thin, tapered at both ends, broken up by low-frequency noise
     theta = np.arctan2(x, z + 0.03)
-    wob = noise3(p, 14.0, 11) * 1.4
-    s_top = np.sin(y * 112.0 + 2.2 * np.sin(theta * 2.4) + wob)
-    thick = 0.3 + 0.35 * noise3(p, 9.0, 21) + 0.5 * np.clip(1 - theta / 0.5, 0, 1)
-    stripe_top = (s_top > thick) & (theta > 0.16 + 0.1 * np.sin(y * 50)) & (y > -0.105) & (z > -0.075)
-    # cheek stripes sweep down/back from the eye
-    s_ch = np.sin((z * 1.0 - y * 0.75) * 165.0 + wob * 0.8 + 1.0)
-    stripe_ch = (s_ch > 0.5) & (x > 0.075) & (y > -0.105) & (y < 0.03) & (z < 0.02) & (z > -0.1)
+    wob = noise3(p, 14.0, 11) * 1.3
+    brk = np.clip(noise3(p, 7.0, 31) - 0.25, 0, 1) * 0.9
+    s_top = np.sin(y * 168.0 + 2.0 * np.sin(theta * 2.2) + wob)
+    taper = np.clip(1 - (theta - 0.12) / 0.4, 0, 1) + np.clip((theta - 1.75) / 0.5, 0, 1)
+    stripe_top = (s_top > 0.5 + 0.55 * taper + brk) & (theta > 0.12) & (y > -0.1) & (z > -0.03 - 0.5 * np.clip(y, 0, 1))
+    # cheek stripes sweep down and back from the eye
+    cz = z - y * 0.7
+    s_ch = np.sin(cz * 235.0 + wob * 0.7 + 1.0)
+    tap_c = np.clip((0.085 - x) / 0.02, 0, 1) + np.clip((-0.085 - y) / 0.03, 0, 1)
+    stripe_ch = (s_ch > 0.55 + 0.5 * tap_c + brk) & (x > 0.07) & (y > -0.11) & (y < 0.05) & (z <= -0.03 - 0.5 * np.clip(y, 0, 1)) & (z > -0.11)
     # forehead centre marks
-    s_fh = np.sin(y * 95.0 + 6.0 * x * 10 + 1.5)
-    stripe_fh = (s_fh > 0.55) & (theta <= 0.3) & (y > -0.09) & (y < 0.04) & (z > 0.05) & (x > 0.008)
+    s_fh = np.sin(y * 150.0 + x * 55 + 1.5)
+    stripe_fh = (s_fh > 0.62 + 6.0 * np.abs(x - 0.022)) & (y > -0.095) & (y < 0.05) & (z > 0.05) & (x > 0.006)
     stripe = stripe_top | stripe_ch | stripe_fh
     col[stripe] = NAVY
     # eye liner + tear line
@@ -147,14 +150,14 @@ def jaw_color(p, n):
 
 def ear_color(p, n):
     q = mirror_x(p) - C
-    R = rot_matrix(-14, 30, 22)
-    l = (q - V(0.102, 0.04, 0.102)) @ R
+    R = rot_matrix(-16, 32, 24)
+    l = (q - V(0.1, 0.048, 0.096)) @ R
     col = np.tile(NAVY, (len(p), 1))
     front = l[:, 1] < -0.004
     col[front] = WHITE
-    rim = front & (length(l[:, [0, 2]] / V(0.028, 0.034)) > 1.0)
+    rim = front & (length(l[:, [0, 2]] / V(0.024, 0.029)) > 1.0)
     col[rim] = ORANGE
-    back_spot = (~front) & (length((l[:, [0, 2]] - V(0, 0.012)) / V(0.015, 0.015)) < 1.0)
+    back_spot = (~front) & (length((l[:, [0, 2]] - V(0, 0.012)) / V(0.012, 0.012)) < 1.0)
     col[back_spot] = WHITE
     return col
 
@@ -162,11 +165,21 @@ def ear_color(p, n):
 def ruff_color(p, n):
     q = mirror_x(p) - C
     col = np.tile(WHITE, (len(p), 1))
-    s = np.sin((q[:, 2] - q[:, 1] * 0.6) * 130.0 + noise3(p, 14.0, 11) * 1.1 + 1.0)
-    col[(s > 0.6) & (q[:, 0] > 0.11)] = NAVY
+    s = np.sin((q[:, 2] - q[:, 1] * 0.7) * 235.0 + noise3(p, 14.0, 11) * 0.9 + 1.0)
+    col[(s > 0.68) & (q[:, 0] > 0.105)] = NAVY
     upper = q[:, 2] > 0.0 + noise3(p, 60, 2) * 0.012
-    col[upper & ~((s > 0.6))] = ORANGE
+    col[upper & ~((s > 0.68))] = ORANGE
     return col
+
+
+def eye_frame(sx):
+    """Eye centre, forward, up and lid axis (unscaled head space)."""
+    c = H(sx * 0.057, -0.13, 0.017)
+    f = V(sx * 0.42, -0.9, 0.05)
+    f /= np.linalg.norm(f)
+    u = V(0, 0, 1) - f * f[2]
+    u /= np.linalg.norm(u)
+    return c, f, u, np.cross(f, u)
 
 
 def eye_color(center):
@@ -258,6 +271,28 @@ def build_head():
         unwrap(eye)
         eye.data.materials.append(image_material("M_Eye" + side, bake_position_texture(eye, eye_color(c), 256), rough=0.25))
         out["Eye." + side] = (eye, "head")
+
+    m_lid = image_material("M_Lids", color=lin("#B8480C"), rough=0.8, double=True)
+
+    def lids(sx):
+        def build(bm):
+            c, f, u, a = eye_frame(sx)
+            r, nphi, nlat = 0.0198, 10, 10
+            grid = []
+            for i in range(nphi + 1):
+                phi = np.radians(38 + (150 - 38) * i / nphi)       # open: tucked up under the brow
+                row = []
+                for j in range(nlat + 1):
+                    lat = np.radians(-74 + 148 * j / nlat)
+                    d = (np.cos(phi) * f + np.sin(phi) * u) * np.cos(lat) + a * np.sin(lat)
+                    row.append(bm.verts.new(c + d * r))
+                grid.append(row)
+            for i in range(nphi):
+                for j in range(nlat):
+                    bm.faces.new([grid[i][j], grid[i][j + 1], grid[i + 1][j + 1], grid[i + 1][j]])
+        return build
+    for side, sx in (("L", 1), ("R", -1)):
+        out["Lid." + side] = (prim("Lid." + side, lids(sx), m_lid), "lid." + side)
 
     m_tooth = image_material("M_Teeth", color=lin("#FFF6DC"), rough=0.35)
     m_gum = image_material("M_Mouth", color=lin("#7A1630"), rough=0.5)

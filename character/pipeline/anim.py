@@ -27,7 +27,7 @@ def pose(**kw):
     p = dict(
         root_pos=V(0, 0, 0), root_yaw=V(0),
         hips_pos=V(0, 0, 0), hips=V(0, 0, 0), spine=V(0, 0, 0), chest=V(0, 0, 0), neck=V(0, 0, 0), head=V(0, 0, 0),
-        jaw=V(0), ears=V(0, 0), clavL=V(0, 0, 0), clavR=V(0, 0, 0),
+        jaw=V(0), ears=V(0, 0), blink=V(0), fw=V(0), clavL=V(0, 0, 0), clavR=V(0, 0, 0),
         # right hand holds the bat: grip point (palm centre), bat direction, hand forward
         grip=V(-0.36, 0.05, 0.9), bat=V(-0.7, 0.4, -0.5), fwdR=V(0.2, -0.1, -1.0), poleR=V(-0.7, 0.6, 1.1),
         # left hand: wrist position, forward and palm normal; lgrip>0.5 snaps it onto the bat handle
@@ -94,6 +94,7 @@ def idle(t, dur):
     tw = max(0.0, np.sin(w * 1 - 1.2)) ** 24                      # ear flick once per loop
     p["ears"] = V(-22 * tw, -8 * tw)
     p["jaw"] = V(1.5 + 1.5 * br)
+    p["blink"] = V(max(np.exp(-((t - 1.1) / 0.055) ** 2), np.exp(-((t - 3.0) / 0.055) ** 2), np.exp(-((t - 3.22) / 0.05) ** 2)))
     return p
 
 
@@ -148,13 +149,46 @@ def smash_fn():
     )
     end = blend(P, P, 0)
     end["root_yaw"] = V(360)
-    return timeline([
+    base = timeline([
         (0.00, P, "io"), (0.55, look, "io"), (0.95, look, "io"),
         (1.45, ready, "io"), (1.70, ready, "io"),
         (2.20, wind, "out"), (2.85, wind2, "lin"),
         (2.96, mid, "in"), (3.03, hit, "lin"), (3.22, hit2, "back"), (3.75, hit2, "io"),
         (4.45, rise, "io"), (5.30, end, "io"), (5.50, end, "io"),
-    ]), 5.5
+    ])
+    # Feet are planted in world space and only move during explicit steps: (t0, t1, xy, yaw, lift)
+    A = 0.11
+    steps = {
+        "R": [(0.98, 1.24, (0.20, -0.24), 125, 0.10), (3.85, 4.30, (0.10, -0.02), 300, 0.07), (4.85, 5.2, (-0.12, 0.05), 346, 0.05)],
+        "L": [(1.20, 1.46, (-0.17, 0.20), 188, 0.09), (2.84, 3.01, (-0.18, 0.42), 184, 0.07), (4.32, 4.80, (0.15, 0.02), 382, 0.08)],
+    }
+    start = {"L": ((0.15, 0.02), 22.0), "R": ((-0.12, 0.05), -14.0)}
+
+    def foot(S, t):
+        xy, yw, z = np.array(start[S][0], float), float(start[S][1]), A
+        for t0, t1, txy, tyaw, lift in steps[S]:
+            if t >= t1:
+                xy, yw = np.array(txy, float), float(tyaw)
+            elif t > t0:
+                u = (t - t0) / (t1 - t0)
+                e = u * u * (3 - 2 * u)
+                z = A + lift * np.sin(np.pi * u)
+                xy, yw = xy * (1 - e) + np.array(txy, float) * e, yw * (1 - e) + tyaw * e
+                break
+            else:
+                break
+        return V(xy[0], xy[1], z), yw
+
+    def fn(t):
+        p = dict(base(t))
+        for S in ("L", "R"):
+            pos, yw = foot(S, t)
+            p["foot" + S], p["yaw" + S] = pos, V(yw)
+        p["fw"] = V(1)
+        squint = np.clip((t - 1.5) / 0.5, 0, 1) * np.clip((4.0 - t) / 0.5, 0, 1)
+        p["blink"] = V(max(0.42 * squint, np.exp(-((t - 0.3) / 0.06) ** 2), np.exp(-((t - 4.7) / 0.06) ** 2)))
+        return p
+    return fn, 5.5
 
 
 # ------------------------------------------------------------------ baking
@@ -176,6 +210,9 @@ class Baker:
 
     def local_x(self, name, deg):
         self._setrot(name, rot_matrix(deg, 0, 0))
+
+    def local_y(self, name, deg):
+        self._setrot(name, rot_matrix(0, deg, 0))
 
     def _setrot(self, name, M3):
         pb = self.arm.pose.bones[name]
@@ -215,6 +252,8 @@ class Baker:
         self.local_x("jaw", float(p["jaw"][0]))
         self.local_x("ear.L", float(p["ears"][0]))
         self.local_x("ear.R", float(p["ears"][1]))
+        for S in ("L", "R"):
+            self.local_y("lid." + S, -58.0 * float(np.clip(p["blink"][0], 0, 1)))
         # right hand + bat
         bx, fy, nz = frame(p["bat"], p["fwdR"])
         wristR = p["grip"] - fy * PALM_F - nz * PALM_Z
@@ -233,13 +272,16 @@ class Baker:
         Rl = np.array(qa.slerp(qb, g).to_matrix())
         self.world("ik_hand.L", Rr @ Rl, W(free_p * (1 - g) + grip_p * g))
         self.world("pole_elbow.L", np.eye(3), W(p["poleL"]))
+        fw = float(p["fw"][0]) > 0.5                       # feet given in world space (planted steps)
         for S, s in (("L", 1), ("R", -1)):
-            fy_ = float(p["yaw" + S][0])
-            Rf = rot_matrix(0, 0, fy_) @ rot_matrix(float(p["pitch" + S][0]), 0, 0) @ self.rest["foot." + S]
-            pos = p["foot" + S]
-            self.world("ik_foot." + S, Rr @ Rf, W(pos))
-            knee = pos + rot_matrix(0, 0, fy_) @ V(0.03 * s, -0.8, 0.45)
-            self.world("pole_knee." + S, np.eye(3), W(knee))
+            fy_ = float(p["yaw" + S][0]) + (0.0 if fw else yaw)
+            pitch = float(p["pitch" + S][0])
+            Rf = rot_matrix(0, 0, fy_) @ rot_matrix(pitch, 0, 0) @ self.rest["foot." + S]
+            pos = (np.asarray(p["foot" + S], float) if fw else W(p["foot" + S])) + V(0, 0, 0.0007 * abs(pitch))
+            self.world("ik_foot." + S, Rf, pos)
+            kyaw = 0.5 * (fy_ + yaw) if fw else fy_
+            knee = pos + rot_matrix(0, 0, kyaw) @ V(0.03 * s, -0.8, 0.45)
+            self.world("pole_knee." + S, np.eye(3), knee)
             curl = float(p["curl" + S][0])
             for i, nm in enumerate(FINGERS):
                 c = curl * (1.0 + 0.08 * i)

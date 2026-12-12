@@ -2,7 +2,7 @@
 Z up, facing -Y, character's left is +X."""
 import numpy as np
 from sdf import V
-from head import JAW_PIVOT, hs, C as HEAD_C
+from head import JAW_PIVOT, hs, eye_frame, C as HEAD_C
 
 J = {
     "root": V(0, 0, 0),
@@ -73,6 +73,8 @@ def bones():
         B.append(("ear." + S, hs(e0), hs(e0 + V(0.03 * s, 0.012, 0.075)), "head", True, fw))
         r0 = HEAD_C + V(0.085 * s, -0.03, -0.05)
         B.append(("ruff." + S, hs(r0), hs(r0 + V(0.075 * s, 0.07, -0.06)), "head", True, fw))
+        ec, ef, eu, ea = eye_frame(s)
+        B.append(("lid." + S, hs(ec), hs(ec + ea * 0.03), "head", True, eu))
         B.append(("clav." + S, jp("clav", s), jp("shoulder", s), "chest", True, up))
         B.append(("upperarm." + S, jp("shoulder", s), jp("elbow", s), "clav." + S, True, V(0, 1, 0)))
         B.append(("forearm." + S, jp("elbow", s), jp("wrist", s), "upperarm." + S, True, V(0, 1, 0)))
