@@ -4,7 +4,7 @@ import bpy
 import numpy as np
 from mathutils import Matrix, Quaternion, Vector
 from sdf import V, rot_matrix
-from skeleton import FINGERS, BAT_KNOB
+from skeleton import FINGERS, BAT_KNOB, GAUNT
 
 FPS = 30
 PALM_F, PALM_Z = 0.066, 0.03      # wrist -> palm centre offsets along hand fwd / palm normal
@@ -264,7 +264,7 @@ class Baker:
         z = unit(p["palmL"] - y * (y @ p["palmL"]))
         free_R, free_p = np.stack([np.cross(y, z), y, z], 1), p["handL"]
         gx, gy, gz = frame(-unit(p["bat"]), p["fwdLg"])
-        grip_p = (p["grip"] - unit(p["bat"]) * 0.085) - gy * PALM_F - gz * (PALM_Z + 0.008)
+        grip_p = (p["grip"] - unit(p["bat"]) * 0.095) - gy * PALM_F * GAUNT - gz * (PALM_Z * GAUNT + 0.006)
         g = float(np.clip(p["lgrip"][0], 0, 1))
         g = g * g * (3 - 2 * g)
         qa = Matrix(free_R.tolist()).to_quaternion()

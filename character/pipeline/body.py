@@ -40,16 +40,16 @@ def forearm_sdf(q, r1=0.052, r2=0.036):
     return smin(d, ellipsoid(q, mid, (0.058, 0.05, 0.058)) + (0.052 - r1) * 0.5, 0.03)
 
 
-def hand_sdf(q, fat=0.0):
-    """q is mirrored to the left side."""
+def hand_sdf(q, fat=0.0, k=1.0):
+    """q is mirrored to the left side. k scales the whole hand."""
     W, f, n = WR, ARM_F, PALM_N
     R = np.stack([np.cross(f, n) * -1, f, n], 1)  # columns: side, fwd, normal
-    palm_c = W + f * 0.05
-    d = box(q, palm_c, V(0.042 + fat, 0.048 + fat, 0.017 + fat * 0.8), 0.014 + fat * 0.5, R)
-    d = smin(d, capsule(q, W - f * 0.02, W + f * 0.01, 0.034 + fat), 0.02)
-    for nm, (a, b, c) in hand_pts(1).items():
-        r = (0.0125 if nm != "thumb" else 0.014) + fat
-        d = smin(d, round_cone(q, a - f * 0.01 if nm != "thumb" else a, b, r, r * 0.95), 0.012)
+    palm_c = W + f * 0.05 * k
+    d = box(q, palm_c, V(0.042 * k + fat, 0.048 * k + fat, 0.017 * k + fat * 0.8), 0.014 * k + fat * 0.5, R)
+    d = smin(d, capsule(q, W - f * 0.02, W + f * 0.01, 0.034 * k + fat), 0.02)
+    for nm, (a, b, c) in hand_pts(1, k).items():
+        r = (0.0125 if nm != "thumb" else 0.014) * k + fat
+        d = smin(d, round_cone(q, (a - f * 0.01 * k) if nm != "thumb" else a, b, r, r * 0.95), 0.012)
         d = smin(d, round_cone(q, b, c, r * 0.95, r * 0.82), 0.006)
     return d
 
@@ -107,50 +107,50 @@ GAUNT_PLATES = []
 
 
 def gauntlet_sdf(p):
-    q = p
+    q, G = p, GAUNT
     t = (q - EL) @ FORE_DIR
-    d = smin(forearm_sdf(q, 0.064, 0.05), hand_sdf(q, 0.007), 0.02)
+    d = smin(forearm_sdf(q, 0.066, 0.054), hand_sdf(q, 0.006, G), 0.02)
     d = smax(d, -(t - 0.01), 0.008)
     # flared cuff near elbow
-    cuff = smax(smax(round_cone(q, EL, WR, 0.078, 0.06), -(t - 0.0), 0.006), t - 0.085, 0.006)
+    cuff = smax(smax(round_cone(q, EL, WR, 0.08, 0.064), -(t - 0.0), 0.006), t - 0.09, 0.006)
     d = smin(d, cuff, 0.008)
     # wrist ring
-    ring = smax(round_cone(q, EL, WR, 0.062, 0.058), np.abs(t - 0.235) - 0.018, 0.005)
+    ring = smax(round_cone(q, EL, WR, 0.064, 0.062), np.abs(t - 0.235) - 0.018, 0.005)
     d = smin(d, ring, 0.006)
     # knuckle guard + back-of-hand plate
     f, n = ARM_F, PALM_N
     R = np.stack([-np.cross(f, n), f, n], 1)
-    d = smin(d, box(q, WR + f * 0.05 - n * 0.026, V(0.044, 0.04, 0.008), 0.006, R), 0.006)
-    d = smin(d, box(q, WR + f * 0.098 - n * 0.022, V(0.05, 0.014, 0.012), 0.008, R), 0.006)
+    d = smin(d, box(q, WR + (f * 0.05 - n * 0.026) * G, V(0.044, 0.04, 0.008) * G, 0.006, R), 0.006)
+    d = smin(d, box(q, WR + (f * 0.098 - n * 0.022) * G, V(0.05, 0.014, 0.012) * G, 0.008, R), 0.006)
     for nm, (a, b, c) in hand_pts(1).items():
         if nm == "thumb":
             continue
-        d = smin(d, box(q, (a + b) / 2 - n * 0.017 + f * 0.006, V(0.012, 0.017, 0.006), 0.004, R), 0.004)
-        d = smin(d, box(q, (b + c) / 2 - n * 0.015, V(0.011, 0.012, 0.005), 0.004, R), 0.004)
+        d = smin(d, box(q, (a + b) / 2 - n * 0.017 * G + f * 0.006, V(0.012, 0.017, 0.006) * G, 0.004, R), 0.004)
+        d = smin(d, box(q, (b + c) / 2 - n * 0.015 * G, V(0.011, 0.012, 0.005) * G, 0.004, R), 0.004)
     return d
 
 
 def gauntlet_color(p, n):
-    q = p
+    q, G = p, GAUNT
     t = (q - EL) @ FORE_DIR
     red, org, yel, grey, dark = srgb("#E2472A"), srgb("#F07A1C"), srgb("#F6BE2A"), srgb("#B9AFA6"), srgb("#2A1B2A")
     col = np.tile(red, (len(p), 1))
     k = np.clip((0.2 - t) / 0.2, 0, 1)[:, None]
     col = col * (1 - k) + (org * (1 - k) + yel * k) * k
-    col[(t < 0.09)] = yel * 0.5 + org * 0.5
-    col[(t < 0.09) & (np.abs(t - 0.045) < 0.006)] = dark
+    col[(t < 0.095)] = yel * 0.5 + org * 0.5
+    col[(t < 0.095) & (np.abs(t - 0.047) < 0.006)] = dark
     col[np.abs(t - 0.235) < 0.02] = dark
-    back = (q - WR) @ PALM_N
-    h = (q - WR) @ ARM_F
+    back = (q - WR) @ PALM_N / G
+    h = (q - WR) @ ARM_F / G
     plate = (back < -0.027) & (h > 0.008) & (h < 0.092)
     col[plate] = grey
-    col[plate & (np.abs(np.sin((h + q[:, 1]) * 110)) < 0.22)] = dark
+    col[plate & (np.abs(np.sin((h * G + q[:, 1]) * 110)) < 0.22)] = dark
     col[(back < -0.024) & (h > 0.088) & (h < 0.114)] = org
     fing = h > 0.118
     col[fing & (back < -0.0165)] = org
     for nm, (a, b, c) in hand_pts(1).items():
-        col[length(q - b) < 0.0125] = dark
-        col[length(q - a) < 0.012] = dark
+        col[length(q - b) < 0.0125 * G] = dark
+        col[length(q - a) < 0.012 * G] = dark
     col[(back > 0.012) & (h > 0.0) & (h < 0.1)] = dark
     return col
 
@@ -165,12 +165,12 @@ def gem_objects():
     R = np.stack([-np.cross(f, n), f, n], 1)
     for i, nm in enumerate(FINGERS):
         a, b, c = hand_pts(1)[nm]
-        ctr = (a + b) / 2 - n * 0.0235 + f * 0.004
-        ob = sdf_object("Gem_" + nm, lambda p, ctr=ctr: ellipsoid(p, ctr, (0.0125, 0.0185, 0.0075), R), (ctr - 0.03, ctr + 0.03), 0.0012, tris=600, smooth_iters=1)
+        ctr = (a + b) / 2 - n * 0.0235 * GAUNT + f * 0.006
+        ob = sdf_object("Gem_" + nm, lambda p, ctr=ctr: ellipsoid(p, ctr, V(0.0125, 0.0185, 0.0075) * GAUNT, R), (ctr - 0.04, ctr + 0.04), 0.0015, tris=600, smooth_iters=1)
         ob.data.materials.append(glow)
         out.append((ob, f"{nm}1.L"))
     # wrist dial on the outer/back side of the forearm
-    dc = EL + FORE_DIR * 0.235 + ARM_OUT * 0.058 + V(0, 0.012, 0)
+    dc = EL + FORE_DIR * 0.235 + ARM_OUT * 0.062 + V(0, 0.012, 0)
     ob = sdf_object("Dial", lambda p: cylinder(p, dc - ARM_OUT * 0.02, dc + ARM_OUT * 0.014, 0.036, 0.006), (dc - 0.06, dc + 0.06), 0.002, tris=1500, smooth_iters=1)
     ob.data.materials.append(dark)
     out.append((ob, "forearm.L"))
@@ -253,6 +253,12 @@ def jacket_color(p, n):
     col[(np.abs(t - 0.255) < 0.026) & (q[:, 0] > 0.3)] = srgb("#5A4630") # rolled cuff
     seam = (np.abs(q[:, 0] - 0.165) < 0.004) & (y > 0.05) & (z < 1.42)
     col[seam] = C_JACKET_D
+    crease = (np.abs(np.sin(t * 150 + 2.5 * noise3(p, 10, 8))) < 0.1) & (t > 0.12) & (t < 0.23) & (q[:, 0] > 0.26) & (noise3(p, 14, 6) > 0.0)
+    col[crease] = srgb("#150E0C")
+    side = (np.abs(np.sin(z * 85 + 3.0 * noise3(p, 8, 3))) < 0.07) & (q[:, 0] > 0.1) & (q[:, 0] < 0.17) & (y > 0.04) & (z < 1.36) & (z > 1.15) & (noise3(p, 12, 9) > 0.1)
+    col[side] = srgb("#150E0C")
+    stitch = (np.abs(z - 1.137) < 0.0025) & (np.sin(np.arctan2(p[:, 0], p[:, 1]) * 120) > 0.0)
+    col[stitch] = srgb("#8A744A")
     # back panel
     back = (n[:, 1] > 0.25) & (np.abs(x) < 0.16)
     rgba = decals.sample(_BACK, (0.15 - x) / 0.30, (z - 1.105) / 0.42)
@@ -299,6 +305,11 @@ def pants_color(p, n):
     edge = pocket & ((np.abs(np.abs(q[:, 1]) - 0.064) < 0.004) | (np.abs(z - 0.735) < 0.004) | (np.abs(z - 0.618) < 0.004))
     col[edge] = srgb("#33482F")
     col[(np.abs(q[:, 0] - 0.0) < 0.003) & (z > 0.9)] = srgb("#33482F")      # fly/centre seam
+    ang = np.arctan2(q[:, 1] - 0.0, q[:, 0] - 0.115)
+    wav = z * 120 + 2.2 * np.sin(ang * 2 + 1.0) + 2.0 * noise3(p, 9, 14)
+    zone = np.exp(-((z - 0.5) / 0.1) ** 2) + np.exp(-((z - 0.3) / 0.07) ** 2) + 0.7 * np.exp(-((z - 0.9) / 0.05) ** 2)
+    ink = (np.abs(np.sin(wav)) < 0.11 * zone) & (noise3(p, 13, 5) > -0.15) & ~pocket
+    col[ink] = srgb("#2E4630")
     col[(np.abs(z - 0.25) < 0.03)] = C_PANTS_D
     col[(length(np.stack([q[:, 1], z - 0.775], -1)) < 0.009) & (q[:, 0] > 0.2)] = srgb("#E0B23C")
     return col
@@ -427,36 +438,35 @@ def bat_color(p, n):
     return col
 
 
-def cable_object():
-    """Tube skinned 1:1 to the cable chain. Returns (object, weights dict)."""
-    rings, seg_n, R = CABLE_N * 3, 8, 0.0062
-    ax = CABLE_DIR
+def rope_object(name, prefix, start, ax, length, n, radius, color):
+    """Tube skinned 1:1 to a bone chain (prefix00..); simulated as a rope at runtime."""
+    rings, seg_n = n * 3, 8
     u = np.cross(ax, V(0, 0, 1))
     u /= np.linalg.norm(u)
     v = np.cross(ax, u)
     verts, faces, wts = [], [], []
     for i in range(rings + 1):
         t = i / rings
-        c = CABLE_START + ax * CABLE_LEN * t
-        f = t * CABLE_N - 0.5
-        b0 = int(np.clip(np.floor(f), 0, CABLE_N - 1))
-        b1 = int(np.clip(b0 + 1, 0, CABLE_N - 1))
+        c = start + ax * length * t
+        f = t * n - 0.5
+        b0 = int(np.clip(np.floor(f), 0, n - 1))
+        b1 = int(np.clip(b0 + 1, 0, n - 1))
         w1 = float(np.clip(f - b0, 0, 1))
         for k in range(seg_n):
             a = 2 * np.pi * k / seg_n
-            verts.append(c + R * (np.cos(a) * u + np.sin(a) * v))
-            wts.append(((f"cable{b0:02d}", 1 - w1), (f"cable{b1:02d}", w1)))
+            verts.append(c + radius * (np.cos(a) * u + np.sin(a) * v))
+            wts.append(((f"{prefix}{b0:02d}", 1 - w1), (f"{prefix}{b1:02d}", w1)))
     for i in range(rings):
         for k in range(seg_n):
             a, b = i * seg_n + k, i * seg_n + (k + 1) % seg_n
             faces.append((a, b, b + seg_n, a + seg_n))
-    me = bpy.data.meshes.new("Cable")
+    me = bpy.data.meshes.new(name)
     me.from_pydata([tuple(x) for x in verts], [], faces)
-    ob = bpy.data.objects.new("Cable", me)
+    ob = bpy.data.objects.new(name, me)
     bpy.context.scene.collection.objects.link(ob)
     for poly in me.polygons:
         poly.use_smooth = True
-    me.materials.append(image_material("M_Cable", color=lin("#E8452E"), rough=0.5, double=True))
+    me.materials.append(image_material("M_" + name, color=lin(color), rough=0.5, double=True))
     for i, pairs in enumerate(wts):
         for bone, w in pairs:
             if w > 0:
@@ -479,7 +489,7 @@ def build_body():
     fing = lambda S: [f"{n}{i}.{S}" for n in Lf for i in (1, 2)]
     part("ArmR", arm_r_sdf, (V(-0.82, -0.12, 0.86), V(-0.33, 0.12, 1.34)), 0.0028, 22000, arm_r_color, 1024, ["forearm.R", "hand.R"] + fing("R"))
     part("Wraps", wraps_sdf, (V(-0.6, -0.1, 1.02), V(-0.34, 0.12, 1.32)), 0.0025, 9000, wraps_color, 512, "forearm.R")
-    part("Gauntlet", gauntlet_sdf, (V(0.3, -0.13, 0.84), V(0.84, 0.14, 1.36)), 0.0028, 30000, gauntlet_color, 1024, ["forearm.L", "hand.L"] + fing("L"), rough=0.45)
+    part("Gauntlet", gauntlet_sdf, (V(0.3, -0.15, 0.78), V(0.9, 0.15, 1.36)), 0.0028, 30000, gauntlet_color, 1024, ["forearm.L", "hand.L"] + fing("L"), rough=0.45)
     for ob, bone in gem_objects():
         out[ob.name] = (ob, bone)
     part("Shirt", shirt_sdf, (V(-0.3, -0.16, 0.95), V(0.3, 0.2, 1.52)), 0.005, 12000, shirt_color, 512, ["hips", "spine", "chest", "clav.L", "clav.R", "upperarm.L", "upperarm.R"])
@@ -510,5 +520,6 @@ def build_body():
     out["Strap"] = (ob, "strap")
     pc = palm_center(-1)
     part("Bat", bat_sdf, (pc + V(-0.06, -(BAT_LEN - BAT_KNOB) - 0.03, -0.06), pc + V(0.06, BAT_KNOB + 0.03, 0.06)), 0.0025, 9000, bat_color, 512, "bat", rough=0.5)
-    out["Cable"] = (cable_object(), None)
+    out["Cable"] = (rope_object("Cable", "cable", CABLE_START, CABLE_DIR, CABLE_LEN, CABLE_N, 0.0062, "#E8452E"), None)
+    out["Wire"] = (rope_object("Wire", "wire", WIRE_START, WIRE_DIR, WIRE_LEN, WIRE_N, 0.0036, "#7ED24A"), None)
     return out

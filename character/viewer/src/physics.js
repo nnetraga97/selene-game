@@ -1,4 +1,4 @@
-// Runtime secondary motion: spring bones (ears, fur, jacket hem, hanging props) and a two-ended verlet rope (cable).
+// Runtime secondary motion: spring bones (ears, fur, jacket hem, hanging props) and two-ended verlet ropes (cable, wire).
 import * as THREE from 'three';
 
 const SPRINGS = {
@@ -9,9 +9,75 @@ const SPRINGS = {
   'collar.L': { len: 0.08, stiff: 300, drag: 0.25, grav: 0 }, 'collar.R': { len: 0.08, stiff: 300, drag: 0.25, grav: 0 },
   canisters: { len: 0.17, stiff: 18, drag: 0.05, grav: 6, col: 'R' }, charm: { len: 0.23, stiff: 10, drag: 0.035, grav: 7, col: 'L' }, strap: { len: 0.16, stiff: 14, drag: 0.06, grav: 5, col: 'LR' },
 };
+// [bone, offset along bone, radius]
+const BODY = [['chest', 0.12, 0.185], ['spine', 0.08, 0.17], ['hips', 0.02, 0.185], ['neck', 0.05, 0.125]];
+const ROPES = [
+  { prefix: 'cable', anchor: 'cable_anchor', length: 0.8, sag: [0.2, 0.12], damp: 0.985,
+    col: BODY.concat([['upperarmL', 0.1, 0.085], ['upperarmL', 0.24, 0.08], ['forearmL', 0.08, 0.085]]) },
+  { prefix: 'wire', anchor: 'wire_anchor', length: 0.36, sag: [0.02, 0.08], damp: 0.97,
+    col: BODY.concat([['head', 0.17, 0.17], ['head', 0.05, 0.13]]) },
+];
 const Y = new THREE.Vector3(0, 1, 0);
 const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3(), v4 = new THREE.Vector3();
 const q1 = new THREE.Quaternion(), q2 = new THREE.Quaternion(), m1 = new THREE.Matrix4();
+
+class Rope {
+  constructor(cfg, get) {
+    this.cfg = cfg; this.bones = [];
+    for (let i = 0; i < 32; i++) { const b = get(cfg.prefix + String(i).padStart(2, '0')); if (!b) break; this.bones.push(b); }
+    this.anchor = get(cfg.anchor);
+    this.seg = cfg.length / Math.max(this.bones.length, 1);
+    this.pts = this.bones.map(() => new THREE.Vector3()).concat([new THREE.Vector3()]);
+    this.prev = this.pts.map(() => new THREE.Vector3());
+    this.col = cfg.col.map(([n, y, r]) => ({ bone: get(n), y, r })).filter((c) => c.bone);
+    this.init = false;
+  }
+
+  get ok() { return this.bones.length > 0 && !!this.anchor; }
+
+  step(h) {
+    const n = this.bones.length, first = this.bones[0], { pts, prev, cfg } = this;
+    first.parent.updateWorldMatrix(false, false); this.anchor.updateWorldMatrix(true, false);
+    const a = v1.copy(first.position).applyMatrix4(first.parent.matrixWorld);
+    const b = v2.setFromMatrixPosition(this.anchor.matrixWorld);
+    if (!this.init) {
+      for (let i = 0; i <= n; i++) { const s = Math.sin(Math.PI * i / n); pts[i].lerpVectors(a, b, i / n); pts[i].y -= s * cfg.sag[0]; pts[i].z -= s * cfg.sag[1]; prev[i].copy(pts[i]); }
+      this.init = true;
+    }
+    for (let i = 1; i < n; i++) {
+      const p = pts[i], pr = prev[i];
+      const vx = (p.x - pr.x) * cfg.damp, vy = (p.y - pr.y) * cfg.damp, vz = (p.z - pr.z) * cfg.damp;
+      pr.copy(p); p.x += vx; p.y += vy - 9.8 * h * h; p.z += vz;
+    }
+    for (let it = 0; it < 14; it++) {
+      pts[0].copy(a); pts[n].copy(b);
+      for (let i = 0; i < n; i++) {
+        const p = pts[i], q = pts[i + 1];
+        v3.subVectors(q, p); const d = v3.length() || 1e-6, diff = (d - this.seg) / d;
+        const w0 = i === 0 ? 0 : 0.5, w1 = i + 1 === n ? 0 : 0.5, sc = (w0 + w1) ? 1 / (w0 + w1) : 0;
+        p.addScaledVector(v3, diff * w0 * sc); q.addScaledVector(v3, -diff * w1 * sc);
+      }
+      if (it % 3 === 0) for (const c of this.col) {
+        v3.set(0, c.y, 0).applyMatrix4(c.bone.matrixWorld);
+        for (let i = 1; i < n; i++) { const p = pts[i]; const dx = p.x - v3.x, dy = p.y - v3.y, dz = p.z - v3.z; const d = Math.hypot(dx, dy, dz); if (d < c.r) { const k = c.r / (d || 1e-6); p.set(v3.x + dx * k, v3.y + dy * k, v3.z + dz * k); } }
+      }
+    }
+    pts[0].copy(a); pts[n].copy(b);
+  }
+
+  apply() {
+    if (!this.init) return;
+    for (let i = 0; i < this.bones.length; i++) {
+      const bone = this.bones[i], parent = bone.parent;
+      parent.updateWorldMatrix(false, false);
+      m1.copy(parent.matrixWorld).invert();
+      const p0 = v1.copy(this.pts[i]).applyMatrix4(m1), p1 = v2.copy(this.pts[i + 1]).applyMatrix4(m1);
+      if (i === 0) p0.copy(bone.position); else bone.position.copy(p0);
+      bone.quaternion.setFromUnitVectors(Y, v3.subVectors(p1, p0).normalize());
+      bone.updateMatrixWorld(true);
+    }
+  }
+}
 
 export class Physics {
   constructor(root) {
@@ -22,21 +88,15 @@ export class Physics {
       const bone = get(name);
       if (bone) this.springs.push({ bone, cfg, cur: new THREE.Vector3(), prev: new THREE.Vector3(), init: false });
     }
-    this.cable = []; for (let i = 0; i < 32; i++) { const b = get('cable' + String(i).padStart(2, '0')); if (!b) break; this.cable.push(b); }
-    this.anchor = get('cable_anchor');
-    this.seg = 0.8 / Math.max(this.cable.length, 1);
-    this.pts = this.cable.map(() => new THREE.Vector3()).concat([new THREE.Vector3()]);
-    this.prev = this.pts.map(() => new THREE.Vector3());
-    this.colliders = [['chest', 0.03, 0.12, 0.185], ['spine', 0, 0.08, 0.17], ['hips', 0, 0.02, 0.185], ['upperarmL', 0, 0.1, 0.085], ['upperarmL', 0, 0.24, 0.08], ['forearmL', 0, 0.08, 0.085], ['neck', 0, 0.05, 0.12]]
-      .map(([n, , y, r]) => ({ bone: get(n), y, r })).filter((c) => c.bone);
-    const legs = (S) => [['thigh' + S, 0.02, 0.125], ['thigh' + S, 0.16, 0.12], ['thigh' + S, 0.3, 0.11], ['hips', 0.0, 0.175]];
+    this.ropes = ROPES.map((c) => new Rope(c, get)).filter((r) => r.ok);
+    const legs = (S) => [['thigh' + S, 0.02, 0.125], ['thigh' + S, 0.16, 0.12], ['thigh' + S, 0.3, 0.11], ['hips', 0.0, 0.175]]
+      .map(([n, y, r]) => ({ bone: get(n), y, r })).filter((c) => c.bone);
     this.legCol = { L: legs('L'), R: legs('R') };
-    for (const k of ['L', 'R']) this.legCol[k] = this.legCol[k].map(([n, y, r]) => ({ bone: get(n), y, r })).filter((c) => c.bone);
     this.legCol.LR = this.legCol.L.concat(this.legCol.R);
-    this.cableInit = false; this.acc = 0;
+    this.acc = 0;
   }
 
-  reset() { for (const s of this.springs) s.init = false; this.cableInit = false; }
+  reset() { for (const s of this.springs) s.init = false; for (const r of this.ropes) r.init = false; }
 
   update(dt) {
     this.acc = Math.min(this.acc + dt, 0.1);
@@ -44,10 +104,11 @@ export class Physics {
     this.root.updateMatrixWorld(true);
     let steps = 0;
     while (this.acc >= h) { this.acc -= h; steps++; }
-    if (steps === 0 && this.cableInit) { this.applySprings(0, true); this.applyCable(); return; }
-    for (let i = 0; i < Math.max(steps, 1); i++) { this.stepCable(h); }
-    this.applySprings(Math.max(steps, 1) * h, false);
-    this.applyCable();
+    const ready = this.ropes.every((r) => r.init);
+    if (steps === 0 && ready) { this.applySprings(0, true); for (const r of this.ropes) r.apply(); return; }
+    steps = Math.max(steps, 1);
+    this.applySprings(steps * h, false);
+    for (const r of this.ropes) { for (let i = 0; i < steps; i++) r.step(h); r.apply(); }
   }
 
   applySprings(dt, hold) {
@@ -78,56 +139,10 @@ export class Physics {
         }
       }
       const dir = v3.copy(s.cur).sub(head).normalize();
-      // clamp swing to 70 degrees from rest
-      const dot = dir.dot(restDir);
-      if (dot < 0.34 && !cfg.col) { dir.lerp(restDir, 0.5).normalize(); s.cur.copy(head).addScaledVector(dir, cfg.len); }
+      if (dir.dot(restDir) < 0.34 && !cfg.col) { dir.lerp(restDir, 0.5).normalize(); s.cur.copy(head).addScaledVector(dir, cfg.len); }  // limit swing
       q2.setFromUnitVectors(restDir, dir).multiply(restRot);    // world orientation
       parent.matrixWorld.decompose(v2, q1, v3);
       bone.quaternion.copy(q1.invert().multiply(q2));
-      bone.updateMatrixWorld(true);
-    }
-  }
-
-  stepCable(h) {
-    if (!this.cable.length || !this.anchor) return;
-    const n = this.cable.length, first = this.cable[0];
-    first.parent.updateWorldMatrix(false, false); this.anchor.updateWorldMatrix(true, false);
-    const a = v1.copy(first.position).applyMatrix4(first.parent.matrixWorld);
-    const b = v2.setFromMatrixPosition(this.anchor.matrixWorld);
-    if (!this.cableInit) {
-      for (let i = 0; i <= n; i++) { this.pts[i].lerpVectors(a, b, i / n); this.pts[i].y -= Math.sin(Math.PI * i / n) * 0.2; this.pts[i].z -= Math.sin(Math.PI * i / n) * 0.12; this.prev[i].copy(this.pts[i]); }
-      this.cableInit = true;
-    }
-    for (let i = 1; i < n; i++) {
-      const p = this.pts[i], pr = this.prev[i];
-      const vx = (p.x - pr.x) * 0.985, vy = (p.y - pr.y) * 0.985, vz = (p.z - pr.z) * 0.985;
-      pr.copy(p); p.x += vx; p.y += vy - 9.8 * h * h; p.z += vz;
-    }
-    for (let it = 0; it < 14; it++) {
-      this.pts[0].copy(a); this.pts[n].copy(b);
-      for (let i = 0; i < n; i++) {
-        const p = this.pts[i], q = this.pts[i + 1];
-        v3.subVectors(q, p); const d = v3.length() || 1e-6, diff = (d - this.seg) / d;
-        const w0 = i === 0 ? 0 : 0.5, w1 = i + 1 === n ? 0 : 0.5, sc = (w0 + w1) ? 1 / (w0 + w1) : 0;
-        p.addScaledVector(v3, diff * w0 * sc); q.addScaledVector(v3, -diff * w1 * sc);
-      }
-      if (it % 3 === 0) for (const c of this.colliders) {
-        m1.copy(c.bone.matrixWorld); v3.set(0, c.y, 0).applyMatrix4(m1);
-        for (let i = 1; i < n; i++) { const p = this.pts[i]; const dx = p.x - v3.x, dy = p.y - v3.y, dz = p.z - v3.z; const d = Math.hypot(dx, dy, dz); if (d < c.r) { const k = c.r / (d || 1e-6); p.set(v3.x + dx * k, v3.y + dy * k, v3.z + dz * k); } }
-      }
-    }
-    this.pts[0].copy(a); this.pts[n].copy(b);
-  }
-
-  applyCable() {
-    if (!this.cableInit) return;
-    for (let i = 0; i < this.cable.length; i++) {
-      const bone = this.cable[i], parent = bone.parent;
-      parent.updateWorldMatrix(false, false);
-      m1.copy(parent.matrixWorld).invert();
-      const p0 = v1.copy(this.pts[i]).applyMatrix4(m1), p1 = v2.copy(this.pts[i + 1]).applyMatrix4(m1);
-      if (i === 0) p0.copy(bone.position); else bone.position.copy(p0);
-      bone.quaternion.setFromUnitVectors(Y, v3.subVectors(p1, p0).normalize());
       bone.updateMatrixWorld(true);
     }
   }

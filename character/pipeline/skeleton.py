@@ -27,19 +27,23 @@ def jp(name, s=1):
     return mx(J[name], s)
 
 
-def hand_pts(s):
-    """Finger joints for side s (+1 left, -1 right): {name: (base, mid, tip)}"""
+GAUNT = 1.3   # the gauntlet hand is oversized
+
+
+def hand_pts(s, k=None):
+    """Finger joints for side s (+1 left, -1 right): {name: (base, mid, tip)}. k scales the hand."""
+    k = (GAUNT if s > 0 else 1.0) if k is None else k
     W, f, sd = jp("wrist", s), mx(ARM_F, s), SIDE
     out = {}
-    for k, nm in enumerate(FINGERS):
-        ln = (0.95, 1.0, 0.95, 0.8)[k]
-        base = W + f * (0.092 - 0.004 * abs(k - 1)) + sd * (0.034 - 0.0225 * k)
-        mid = base + f * 0.044 * ln
-        out[nm] = (base, mid, mid + f * 0.038 * ln)
+    for i, nm in enumerate(FINGERS):
+        ln = (0.95, 1.0, 0.95, 0.8)[i]
+        base = W + (f * (0.092 - 0.004 * abs(i - 1)) + sd * (0.034 - 0.0225 * i)) * k
+        mid = base + f * 0.044 * ln * k
+        out[nm] = (base, mid, mid + f * 0.038 * ln * k)
     d = f * 0.62 + sd * 0.78
     d /= np.linalg.norm(d)
-    base = W + f * 0.028 + sd * 0.038
-    out["thumb"] = (base, base + d * 0.042, base + d * 0.08)
+    base = W + (f * 0.028 + sd * 0.038) * k
+    out["thumb"] = (base, base + d * 0.042 * k, base + d * 0.08 * k)
     return out
 
 
@@ -55,6 +59,14 @@ CABLE_N, CABLE_LEN = 10, 0.80
 _cd = (J["wrist"] + V(0, 0.05, 0)) - CABLE_START
 CABLE_DIR = _cd / np.linalg.norm(_cd)
 CABLE_ANCHOR = J["wrist"] + V(-0.035, 0.04, 0.04)
+
+
+# thin green wire: back of collar -> behind the right ear
+WIRE_START = V(-0.07, 0.115, 1.5)
+WIRE_ANCHOR = hs(HEAD_C + V(-0.1, 0.075, 0.02))
+WIRE_N, WIRE_LEN = 6, 0.36
+_wd = WIRE_ANCHOR - WIRE_START
+WIRE_DIR = _wd / np.linalg.norm(_wd)
 
 
 def bones():
@@ -79,7 +91,7 @@ def bones():
         B.append(("upperarm." + S, jp("shoulder", s), jp("elbow", s), "clav." + S, True, V(0, 1, 0)))
         B.append(("forearm." + S, jp("elbow", s), jp("wrist", s), "upperarm." + S, True, V(0, 1, 0)))
         n = mx(PALM_N, s)
-        B.append(("hand." + S, jp("wrist", s), jp("wrist", s) + mx(ARM_F, s) * 0.09, "forearm." + S, True, n))
+        B.append(("hand." + S, jp("wrist", s), jp("wrist", s) + mx(ARM_F, s) * 0.09 * (GAUNT if s > 0 else 1.0), "forearm." + S, True, n))
         for nm, (a, b, c) in hand_pts(s).items():
             roll = n if nm != "thumb" else (n * 0.5 - SIDE * 0.86)
             B.append((f"{nm}1.{S}", a, b, "hand." + S, True, roll))
@@ -103,4 +115,8 @@ def bones():
     for i in range(CABLE_N):
         B.append((f"cable{i:02d}", CABLE_START + CABLE_DIR * seg * i, CABLE_START + CABLE_DIR * seg * (i + 1), "chest" if i == 0 else f"cable{i - 1:02d}", True, up))
     B.append(("cable_anchor", CABLE_ANCHOR, CABLE_ANCHOR + V(0, 0.05, 0), "forearm.L", True, up))
+    seg = WIRE_LEN / WIRE_N
+    for i in range(WIRE_N):
+        B.append((f"wire{i:02d}", WIRE_START + WIRE_DIR * seg * i, WIRE_START + WIRE_DIR * seg * (i + 1), "chest" if i == 0 else f"wire{i - 1:02d}", True, up))
+    B.append(("wire_anchor", WIRE_ANCHOR, WIRE_ANCHOR + V(0, 0.05, 0), "head", True, up))
     return B

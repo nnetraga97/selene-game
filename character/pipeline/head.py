@@ -104,7 +104,7 @@ def head_color(p, n):
     brk = np.clip(noise3(p, 7.0, 31) - 0.25, 0, 1) * 0.9
     s_top = np.sin(y * 168.0 + 2.0 * np.sin(theta * 2.2) + wob)
     taper = np.clip(1 - (theta - 0.12) / 0.4, 0, 1) + np.clip((theta - 1.75) / 0.5, 0, 1)
-    stripe_top = (s_top > 0.5 + 0.55 * taper + brk) & (theta > 0.12) & (y > -0.1) & (z > -0.03 - 0.5 * np.clip(y, 0, 1))
+    stripe_top = (s_top > 0.5 + 0.55 * taper + brk + 0.8 * np.clip((y - 0.085) / 0.05, 0, 1)) & (theta > 0.12) & (y > -0.1) & (z > -0.03 - 0.5 * np.clip(y, 0, 1))
     # cheek stripes sweep down and back from the eye
     cz = z - y * 0.7
     s_ch = np.sin(cz * 235.0 + wob * 0.7 + 1.0)
