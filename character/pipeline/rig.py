@@ -57,6 +57,10 @@ def add_ik(arm):
         r1 = best_pole(arm.pose.bones["forearm." + S], "ik_hand." + S, "pole_elbow." + S, "hand." + S)
         r2 = best_pole(arm.pose.bones["shin." + S], "ik_foot." + S, "pole_knee." + S, "foot." + S)
         print("pole", S, r1, r2)
+        c = arm.pose.bones["armfix." + S].constraints.new("COPY_ROTATION")
+        c.target, c.subtarget = arm, "upperarm." + S
+        c.target_space = c.owner_space = "LOCAL"
+        c.influence = 0.5
         for bone, ctl in (("hand." + S, "ik_hand." + S), ("foot." + S, "ik_foot." + S)):
             c = arm.pose.bones[bone].constraints.new("COPY_ROTATION")
             c.target, c.subtarget = arm, ctl
@@ -182,6 +186,45 @@ def bind_custom(ob, arm, kind):
     _attach(ob, arm)
 
 
+def _edges(ob):
+    ed = np.empty(len(ob.data.edges) * 2, dtype=np.int64)
+    ob.data.edges.foreach_get("vertices", ed)
+    return ed.reshape(-1, 2)
+
+
+def shoulder_fix(ob, arm, smooth=6):
+    """Hand part of the shoulder weights to the half-rotation helper bones and relax the result."""
+    co = _coords(ob)
+    names = [g.name for g in ob.vertex_groups] + ["armfix.L", "armfix.R"]
+    col = {n: i for i, n in enumerate(names)}
+    M = np.zeros((len(co), len(names)))
+    for v in ob.data.vertices:
+        for g in v.groups:
+            M[v.index, g.group] = g.weight
+    M /= np.maximum(M.sum(1, keepdims=True), 1e-9)
+    near = np.zeros(len(co))
+    for S, s in (("L", 1), ("R", -1)):
+        sh = np.array(arm.data.bones["upperarm." + S].head_local)
+        g = (1 - sstep(0.07, 0.24, np.linalg.norm(co - sh, axis=1))) * sstep(-0.02, 0.04, s * co[:, 0])
+        near = np.maximum(near, 1 - sstep(0.2, 0.34, np.linalg.norm(co - sh, axis=1)))
+        for src, k in (("upperarm." + S, 0.9), ("clav." + S, 0.55), ("chest", 0.3)):
+            if src in col:
+                t = k * g * M[:, col[src]]
+                M[:, col[src]] -= t
+                M[:, col["armfix." + S]] += t
+    ed = _edges(ob)
+    deg = np.bincount(ed.ravel(), minlength=len(co)).astype(float)[:, None]
+    for _ in range(smooth):
+        acc = np.zeros_like(M)
+        np.add.at(acc, ed[:, 0], M[ed[:, 1]])
+        np.add.at(acc, ed[:, 1], M[ed[:, 0]])
+        S_ = 0.5 * M + 0.5 * acc / np.maximum(deg, 1)
+        M = M + near[:, None] * (S_ - M)
+    idx = np.argsort(-M, 1)[:, 4:]
+    np.put_along_axis(M, idx, 0.0, 1)
+    _set_weights(ob, {n: M[:, i] for i, n in enumerate(names)})
+
+
 CUSTOM = {"head_neck", "ears", "ruff"}
 
 
@@ -191,6 +234,8 @@ def bind_all(parts, arm):
             _attach(ob, arm)          # weights assigned at build time
         elif isinstance(binding, list):
             bind_auto(ob, arm, binding)
+            if "upperarm.L" in binding:
+                shoulder_fix(ob, arm)
         elif binding in CUSTOM:
             bind_custom(ob, arm, binding)
         else:

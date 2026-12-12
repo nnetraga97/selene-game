@@ -90,6 +90,8 @@ def bones():
         B.append(("clav." + S, jp("clav", s), jp("shoulder", s), "chest", True, up))
         B.append(("upperarm." + S, jp("shoulder", s), jp("elbow", s), "clav." + S, True, V(0, 1, 0)))
         B.append(("forearm." + S, jp("elbow", s), jp("wrist", s), "upperarm." + S, True, V(0, 1, 0)))
+        # half-rotation helper: follows the upper arm at 50% so cloth at the shoulder keeps its volume
+        B.append(("armfix." + S, jp("shoulder", s), jp("shoulder", s) + 0.35 * (jp("elbow", s) - jp("shoulder", s)), "clav." + S, True, V(0, 1, 0)))
         n = mx(PALM_N, s)
         B.append(("hand." + S, jp("wrist", s), jp("wrist", s) + mx(ARM_F, s) * 0.09 * (GAUNT if s > 0 else 1.0), "forearm." + S, True, n))
         for nm, (a, b, c) in hand_pts(s).items():

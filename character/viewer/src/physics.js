@@ -117,7 +117,11 @@ export class Physics {
       parent.updateWorldMatrix(false, false);
       const head = v1.copy(bone.position).applyMatrix4(parent.matrixWorld);
       parent.matrixWorld.decompose(v3, q1, v2);
-      const restRot = q1.multiply(bone.quaternion);              // animated rest orientation in world
+      // The mixer only rewrites a bone when its track value changes, so a constant track leaves last frame's
+      // physics output in place. Keep our own copy of the animated rest and refresh it when the mixer writes.
+      if (!s.rest) { s.rest = bone.quaternion.clone(); s.out = bone.quaternion.clone(); }
+      else if (!bone.quaternion.equals(s.out)) s.rest.copy(bone.quaternion);
+      const restRot = q1.multiply(s.rest);                       // animated rest orientation in world
       const restDir = v2.copy(Y).applyQuaternion(restRot);
       if (!s.init) { s.cur.copy(head).addScaledVector(restDir, cfg.len); s.prev.copy(s.cur); s.init = true; }
       if (!hold) {
@@ -143,6 +147,7 @@ export class Physics {
       q2.setFromUnitVectors(restDir, dir).multiply(restRot);    // world orientation
       parent.matrixWorld.decompose(v2, q1, v3);
       bone.quaternion.copy(q1.invert().multiply(q2));
+      s.out.copy(bone.quaternion);
       bone.updateMatrixWorld(true);
     }
   }

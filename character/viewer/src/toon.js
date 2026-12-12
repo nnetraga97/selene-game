@@ -19,7 +19,8 @@ export function toonify(root, { outline = 0.0035 } = {}) {
     om.onBeforeCompile = (s) => {
       s.uniforms.uThick = { value: outline * (o.userData.outlineScale ?? 1) };
       s.vertexShader = 'uniform float uThick;\n' + (hasCol ? 'attribute vec4 color;\nvarying float vOutline;\n' : '') + s.vertexShader
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed += normalize(normal) * uThick;' + (hasCol ? '\nvOutline = color.r;' : ''));
+        // push out after skinning, in real units: compressed meshes store positions in a quantised space
+        .replace(o.isSkinnedMesh ? '#include <skinning_vertex>' : '#include <begin_vertex>', (m0) => m0 + '\ntransformed += normalize(' + (o.isSkinnedMesh ? 'objectNormal' : 'normal') + ') * uThick;' + (hasCol ? '\nvOutline = color.r;' : ''));
       if (hasCol) s.fragmentShader = 'varying float vOutline;\n' + s.fragmentShader.replace('void main() {', 'void main() {\nif (vOutline < 0.98) discard;');
     };
     const hull = o.isSkinnedMesh ? new THREE.SkinnedMesh(o.geometry, om) : new THREE.Mesh(o.geometry, om);
