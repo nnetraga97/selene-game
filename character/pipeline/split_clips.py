@@ -3,6 +3,38 @@ import json, struct
 import numpy as np
 
 
+def _prune_accessors(gltf):
+    """Drop accessors nothing references (the original full-timeline animation accessors)."""
+    used = set()
+    for m in gltf.get("meshes", []):
+        for pr in m["primitives"]:
+            used.update(pr["attributes"].values())
+            if "indices" in pr:
+                used.add(pr["indices"])
+            for tgt in pr.get("targets", []):
+                used.update(tgt.values())
+    for sk in gltf.get("skins", []):
+        if "inverseBindMatrices" in sk:
+            used.add(sk["inverseBindMatrices"])
+    for an in gltf.get("animations", []):
+        for sm in an["samplers"]:
+            used.update((sm["input"], sm["output"]))
+    order = sorted(used)
+    remap = {old: new for new, old in enumerate(order)}
+    gltf["accessors"] = [gltf["accessors"][i] for i in order]
+    for m in gltf.get("meshes", []):
+        for pr in m["primitives"]:
+            pr["attributes"] = {k: remap[v] for k, v in pr["attributes"].items()}
+            if "indices" in pr:
+                pr["indices"] = remap[pr["indices"]]
+    for sk in gltf.get("skins", []):
+        if "inverseBindMatrices" in sk:
+            sk["inverseBindMatrices"] = remap[sk["inverseBindMatrices"]]
+    for an in gltf.get("animations", []):
+        for sm in an["samplers"]:
+            sm["input"], sm["output"] = remap[sm["input"]], remap[sm["output"]]
+
+
 def split(path, clips):
     data = open(path, "rb").read()
     jlen = struct.unpack_from("<I", data, 12)[0]
@@ -46,6 +78,7 @@ def split(path, clips):
             samplers.append({"input": new_in[key], "output": len(acc) - 1, "interpolation": "LINEAR"})
         out.append({"name": name, "samplers": samplers, "channels": src["channels"]})
     gltf["animations"] = out
+    _prune_accessors(gltf)
     gltf["buffers"][0]["byteLength"] = len(bin_)
     while len(bin_) % 4:
         bin_.append(0)

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 
-const ramp = new THREE.DataTexture(new Uint8Array([70, 70, 70, 255, 150, 150, 150, 255, 255, 255, 255, 255]), 3, 1, THREE.RGBAFormat);
+// two flat tones with a cool-violet shadow, like cel paint
+const ramp = new THREE.DataTexture(new Uint8Array([150, 132, 170, 255, 150, 132, 170, 255, 255, 255, 255, 255, 255, 255, 255, 255]), 4, 1, THREE.RGBAFormat);
 ramp.minFilter = ramp.magFilter = THREE.NearestFilter; ramp.needsUpdate = true;
 
 export function toonify(root, { outline = 0.0035 } = {}) {
