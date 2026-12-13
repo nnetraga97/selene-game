@@ -206,7 +206,7 @@ export function buildLevel(scene, world, assets, fx, quality) {
   const put = (key, x, z, y = 0, ry = 0, o = {}) => {
     const def = D[key]; if (!def) { console.warn('no prop', key); return null; }
     const q = new THREE.Quaternion().setFromAxisAngle(UPV, ry); if (o.tilt) q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(...(o.axis || [1, 0, 0])), o.tilt));
-    return world.spawn(def, { pos: new THREE.Vector3(x, y + 0.003, z), quat: q, counted: o.counted ?? COUNT.has(def.cls), keep: true });
+    return world.spawn(def, { pos: new THREE.Vector3(x, y + 0.003, z), quat: q, counted: o.counted ?? COUNT.has(def.cls), keep: true, immune: 0.8 });   // nothing breaks while the layout settles
   };
   const tmp = new THREE.Vector3();
   // surfaces of a piece of furniture under a point, from its real triangles
@@ -234,7 +234,7 @@ export function buildLevel(scene, world, assets, fx, quality) {
     put('crate_b', -2.5, -0.55, 0, 0.3); hide.push(put('crate_b', -2.48, -0.52, cB.y, 0.75)); put('bucket', -3.25, -0.2, 0, 1.0);
     put('vase_b', -1.9, 0.15, 0, 0); put('pot', -2.2, 0.5, 0, 1); put('vase_a', -1.75, -0.35, 0, 2); put('jug', -2.75, 0.35, 0, 0.6);
     // 2. the fisher's table, south of the boat under a lantern
-    onTop('table', -0.9, 2.75, 0.08, [[-0.36, 0.08, 'jug'], [-0.1, -0.12, 'bottle_a'], [0.12, 0.14, 'vase_b'], [0.36, -0.08, 'bottle_c'], [0.4, 0.18, 'pot']]);
+    onTop('table', -0.9, 2.75, 0.08, [[-0.44, 0.06, 'jug'], [-0.14, -0.13, 'bottle_a'], [0.14, 0.12, 'vase_b'], [0.44, -0.05, 'pot']]);
     put('stool', -1.75, 2.9, 0, 0.4); put('stool', -0.2, 3.35, 0, 1.1); put('pstool', -0.75, 1.95, 0, 0.2);
     // 3. shelves on the south wall: rows of ceramics. The tall vase on the top shelf holds a shell.
     { const S = P.shelf, z = S.z, rows = [['vase_a', 'pot', 'vase_c', 'jug', 'vase_b', 'bottle_b', 'pot', 'vase_a', 'jug'], ['jug', 'vase_b', 'pot', 'bottle_a', 'vase_c', 'pot', 'vase_b', 'bottle_c'], ['vase_b', 'vase_c', 'pot', 'vase_a', 'jug', 'vase_c', 'pot']];
