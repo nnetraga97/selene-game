@@ -33,13 +33,23 @@ export class Assets {
     this.props = {}; this.room = null; this.inner = {};
   }
 
+  // A staged build ships its textures in a few packs (base64 in JSON) instead of hundreds of files.
+  async unpack(n, say) {
+    this.packed = new Map(); let got = 0;
+    await Promise.all(Array.from({ length: n }, async (_, i) => {
+      const { files } = await (await fetch(`${BASE}tex${i}.json`)).json();
+      for (const name in files) { const s = atob(files[name]), b = new Uint8Array(s.length); for (let k = 0; k < s.length; k++) b[k] = s.charCodeAt(k); this.packed.set(name, URL.createObjectURL(new Blob([b], { type: 'image/webp' }))); }
+      say?.(++got, n);
+    }));
+  }
+
   tex(file, { srgb = false, repeat = true } = {}) {
     if (!file) return null;
     let t = this.cache.get(file);
     if (t) return t;
     this.total++;
     const p = new Promise((res) => {
-      t = this.loader.load(BASE + 'tex/' + file, () => { this.done++; this.onProgress(this.done, this.total); res(); }, undefined, () => { console.warn('texture missing', file); this.done++; res(); });
+      t = this.loader.load(this.packed?.get(file) || BASE + 'tex/' + file, () => { this.done++; this.onProgress(this.done, this.total); res(); }, undefined, () => { console.warn('texture missing', file); this.done++; res(); });
     });
     this.pending.push(p);
     t.flipY = false; t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.anisotropy = this.aniso;

@@ -34,6 +34,7 @@ const camera = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, 0.08, 6
 say('Loading physics…'); await RAPIER.init();
 say('Unpacking the room…');
 const assets = new Assets(renderer, quality);
+{ const packs = +(document.querySelector('meta[name="texture-packs"]')?.content || 0); if (packs) { say('Unpacking textures…'); await assets.unpack(packs, (d, t) => say(`Unpacking textures… ${d} / ${t}`)); } }
 await assets.load();
 const fx = new Fx(scene);
 const world = new World(RAPIER, scene, assets, fx, { maxDebris: quality === 'low' ? 170 : 400 });
