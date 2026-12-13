@@ -1,7 +1,6 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { loadModel } from './model.js';
 import { toonify } from './toon.js';
 import { Physics } from './physics.js';
 
@@ -25,24 +24,8 @@ const camera = new THREE.PerspectiveCamera(28, innerWidth / innerHeight, 0.05, 5
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 
-// Load the GLB directly; hosts that cannot serve .glb get the same bytes base64-wrapped in JSON.
 // ?full loads the full-detail master instead of the compressed web build
-async function loadModel() {
-  const loader = new GLTFLoader();
-  loader.setMeshoptDecoder(MeshoptDecoder);
-  for (const url of q.has('full') ? ['./tiger.glb'] : ['./tiger.web.glb', './tiger.glb']) {
-    try {
-      const r = await fetch(url);
-      const buf = r.ok ? await r.arrayBuffer() : null;
-      if (buf && new DataView(buf).getUint32(0, true) === 0x46546c67) return await loader.parseAsync(buf, './');
-    } catch { /* fall through */ }
-  }
-  const { data } = await (await fetch('./tiger.b64.json')).json();
-  const str = atob(data), bytes = new Uint8Array(str.length);
-  for (let i = 0; i < str.length; i++) bytes[i] = str.charCodeAt(i);
-  return loader.parseAsync(bytes.buffer, './');
-}
-const gltf = await loadModel();
+const gltf = await loadModel(q.has('full') ? ['./tiger.glb'] : undefined);
 scene.add(gltf.scene);
 if (q.has('hide')) for (const n of q.get('hide').split(',')) gltf.scene.traverse((o) => { if (o.isMesh && o.name.startsWith(n)) o.visible = false; });   // debugging aid
 if (!q.has('raw')) toonify(gltf.scene);

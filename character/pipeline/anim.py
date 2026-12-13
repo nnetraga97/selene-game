@@ -193,6 +193,41 @@ def walk(t, period=1.0, stride=0.30):
     return p
 
 
+def run(t, period=0.64, stride=0.84):
+    """In-place run cycle: longer reach, heel kick, forward lean and a pumping bat arm."""
+    ph = (t / period) % 1.0
+    c, s_ = np.cos(2 * np.pi * ph), np.sin(2 * np.pi * ph)
+    p = dict(N)
+    ST = 0.42                                            # stance share of the cycle; the rest is flight and swing
+
+    def foot(f, side):
+        if f < ST:
+            u = f / ST
+            return V(0.085 * side, -stride / 2 + stride * u, 0.11 + 0.03 * max(0.0, u - 0.75) / 0.25), -6.0 + 26.0 * max(0.0, u - 0.55) / 0.45
+        u = (f - ST) / (1 - ST)
+        e = u * u * (3 - 2 * u)
+        lift = 0.21 * np.sin(np.pi * min(1.0, u * 1.25)) ** 1.2 + 0.03 * (1 - u)
+        return V(0.085 * side, stride / 2 - stride * e, 0.11 + lift), 20.0 + 38.0 * np.sin(np.pi * u) * (1 - u) - 26.0 * u ** 2
+    (p["footL"], pl), (p["footR"], pr) = foot(ph, 1), foot((ph + 0.5) % 1.0, -1)
+    p["pitchL"], p["pitchR"], p["yawL"], p["yawR"] = V(pl), V(pr), V(4), V(-4)
+    p["hips_pos"] = V(0.012 * s_, -0.05, -0.075 + 0.035 * np.cos(4 * np.pi * ph + 0.6))
+    p["hips"] = V(11, -10 * c, 3.0 * s_)
+    p["spine"] = V(5, 7 * c, -2.0 * s_)
+    p["chest"] = V(4, 13 * c, -1.5 * s_)
+    p["neck"] = V(-6, -7 * c, 0)
+    p["head"] = V(-9 + 1.5 * np.cos(4 * np.pi * ph), -6 * c, 0)
+    p["grip"] = N["grip"] + V(-0.03, -0.14 - 0.20 * c, 0.13 + 0.05 * abs(c))
+    p["bat"] = N["bat"] + V(-0.1, 0.25, 0.5 + 0.18 * c)
+    p["handL"] = N["handL"] + V(0.03, -0.12 + 0.24 * c, 0.12 + 0.06 * max(0, c))
+    p["fwdL"] = N["fwdL"] + V(0, -0.55 - 0.3 * c, 0.25)
+    p["curlL"] = V(70)
+    p["clavL"], p["clavR"] = V(0, 0, 4), V(0, 0, 4)
+    p["ears"] = V(-9 - 4 * abs(s_), -9 - 4 * abs(s_))
+    p["brow"] = V(0.55)
+    p["jaw"] = V(4)
+    return p
+
+
 def taunt_fn():
     inhale = pose(
         hips_pos=(0, 0.03, -0.03), hips=(-3, 0, 0), spine=(-5, 0, 0), chest=(-8, 0, 0), neck=(0, 0, 0), head=(4, 0, 0),
@@ -237,6 +272,26 @@ def gauntlet_fn():
         p["blink"] = V(blinks(t, (0.75, 2.6)))
         return p
     return fn, 4.6
+
+
+def blast_fn():
+    """Game clip: pulls the gauntlet back to the hip, then drives an open palm forward."""
+    load = pose(
+        hips_pos=(0.02, 0.05, -0.07), hips=(0, 16, 0), spine=(0, 12, 0), chest=(-2, 22, 0), neck=(0, -20, 0), head=(2, -24, 0),
+        handL=(0.36, 0.16, 1.08), fwdL=(0.1, -0.95, 0.1), palmL=(-0.9, 0.0, -0.3), poleL=(0.9, 0.8, 0.9),
+        curlL=88, brow=0.8, snarl=0.5, jaw=6, ears=(-14, -14), clavL=(0, 0, 8))
+    push = pose(
+        hips_pos=(-0.02, -0.12, -0.10), hips=(6, -18, 0), spine=(4, -12, 0), chest=(4, -20, 0), neck=(0, 22, 0), head=(-4, 24, 0),
+        handL=(0.10, -0.66, 1.30), fwdL=(0.0, -0.25, 0.97), palmL=(0.0, -1.0, 0.1), poleL=(0.9, 0.2, 1.0),
+        curlL=2, brow=1, snarl=1, jaw=34, ears=(-30, -30), clavL=(0, 0, -6))
+    hold = blend(push, pose(**{**{k: tuple(np.atleast_1d(v)) for k, v in push.items()}, "handL": (0.11, -0.60, 1.31), "jaw": 20}), 1.0)
+    base = timeline([(0.0, N, "io"), (0.30, load, "io"), (0.44, load, "io"), (0.54, push, "in"), (0.70, hold, "back"), (1.0, hold, "io"), (1.5, N, "io")])
+    feet = stepper({"L": [(0.38, 0.54, (0.16, -0.30), 6, 0.06), (1.05, 1.35, (0.13, 0.025), 12, 0.06)],
+                    "R": [(0.1, 0.3, (-0.17, 0.14), -30, 0.04), (1.2, 1.45, (-0.13, 0.025), -12, 0.05)]})
+
+    def fn(t):
+        return feet(dict(base(t)), t)
+    return fn, 1.5
 
 
 def shoulder_fn():
@@ -310,7 +365,8 @@ def poster_fn():
     return fn, 4.5
 
 
-def smash_fn():
+def smash_fn(slam=False):
+    """Overhead smash. slam=True is the game version: quicker, and the bat comes down onto the floor."""
     ready = pose(
         hips_pos=(0.0, 0.03, -0.10), hips=(6, -18, 0), spine=(6, -6, 0), chest=(4, -8, 0), neck=(-4, 10, 0), head=(-2, 14, 0),
         grip=(-0.10, -0.33, 1.22), bat=(0.25, -0.2, 0.95), fwdR=(0.35, -0.9, -0.1), poleR=(-0.75, 0.2, 0.95),
@@ -353,6 +409,25 @@ def smash_fn():
         handL=(0.36, -0.04, 1.0), fwdL=(-0.1, -0.3, -0.95), palmL=(-0.9, -0.3, 0.0), poleL=(0.8, 0.6, 1.2),
         footL=(0.15, -0.06, 0.11), footR=(-0.14, 0.1, 0.11), yawL=14, yawR=-24, curlL=30, jaw=4,
     )
+    if slam:
+        down = dict(hips_pos=(0.0, -0.30, -0.40), hips=(34, 4, 0), spine=(20, 2, 0), chest=(16, 2, 0), grip=(-0.03, -0.66, 0.60), bat=(0.0, -0.80, -0.60),
+                    fwdR=(0.05, -0.35, -0.94), fwdLg=(-0.3, -0.3, -0.9), poleR=(-0.8, 0.1, 0.9), poleL=(0.8, 0.1, 0.9), footL=(0.18, -0.46, 0.11))
+        hit = blend(hit, pose(**{**{k: tuple(np.atleast_1d(v)) for k, v in hit.items()}, **down}), 1.0)
+        hit2 = blend(hit, pose(**{**{k: tuple(np.atleast_1d(v)) for k, v in hit.items()}, "grip": (-0.03, -0.65, 0.62), "bat": (0.0, -0.81, -0.585), "jaw": 22, "ears": (-14, -14)}), 1.0)
+        base = timeline([(0.00, N, "io"), (0.26, ready, "io"), (0.60, wind, "out"), (0.80, wind2, "lin"), (0.90, mid, "in"), (0.97, hit, "lin"),
+                         (1.12, hit2, "back"), (1.45, hit2, "io"), (1.95, rise, "io"), (2.40, N, "io")])
+        feet = stepper({
+            "R": [(0.04, 0.24, (-0.20, 0.24), -55, 0.08), (1.9, 2.25, (-0.13, 0.025), -12, 0.06)],
+            "L": [(0.14, 0.32, (0.17, -0.20), 8, 0.07), (0.80, 0.95, (0.18, -0.46), 4, 0.07), (1.5, 1.88, (0.13, 0.025), 12, 0.08)],
+        })
+
+        def fn(t):
+            p = feet(dict(base(t)), t)
+            p["blink"] = V(0.4 * env(t, 0.2, 0.4, 1.5, 1.8))
+            p["brow"] = V(0.15 + 0.85 * env(t, 0.1, 0.3, 1.6, 2.1))
+            p["snarl"] = V(env(t, 0.3, 0.6, 1.5, 2.0))
+            return p
+        return fn, 2.4
     base = timeline([
         (0.00, N, "io"), (0.5, blend(N, ready, 0.18), "io"), (0.95, blend(N, ready, 0.18), "io"),
         (1.45, ready, "io"), (1.70, ready, "io"),
@@ -505,9 +580,9 @@ def author(arm):
     scene = bpy.context.scene
     scene.render.fps = FPS
     clips, f = {}, 0
-    table = [("APose", None, 1.0), ("Idle", idle, 6.0), ("Walk", walk, 1.0)]
+    table = [("APose", None, 1.0), ("Idle", idle, 6.0), ("Walk", walk, 1.0), ("Run", run, 0.64)]
     for name, make in (("Taunt", taunt_fn), ("GauntletCheck", gauntlet_fn), ("ShoulderRest", shoulder_fn), ("Swing", swing_fn),
-                       ("HeavySmash", smash_fn), ("SignaturePose", poster_fn)):
+                       ("HeavySmash", smash_fn), ("SignaturePose", poster_fn), ("GroundSlam", lambda: smash_fn(True)), ("GauntletBlast", blast_fn)):
         table.append((name,) + make())
     bk.apply(N)
     for name, func, d in table:

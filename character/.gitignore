@@ -1,3 +1,4 @@
 viewer/node_modules/
 viewer/dist/
+viewer/dist-room/
 __pycache__/

@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Bay 03 destruction test room</title>
+<meta name="claude:search" content="A playable third-person 3D destruction test room. You run a cel-shaded tiger-headed character with a bat around an industrial storage bay and smash wooden crates, barrels, shelves, furniture, glass and explosive drums, which break into physical fragments and debris. Swing, ground slam, gauntlet blast, and grab and throw objects; works with keyboard and mouse or touch. A physics sandbox or smash-room game.">
+<style>
+html,body{margin:0;height:100%;background:#0d0f11;overflow:hidden;color:#e9e2d0;font:500 13px/1.35 ui-sans-serif,system-ui,"Segoe UI",Roboto,sans-serif;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+canvas{display:block;touch-action:none;outline:none}
+#ui{position:fixed;inset:0;pointer-events:none}
+.tag{position:absolute;left:16px;top:14px;letter-spacing:.16em;text-transform:uppercase;font-weight:700;font-size:11px;color:#e3b23c;text-shadow:0 1px 3px #000}
+.tag b{display:block;font-size:22px;letter-spacing:.02em;color:#f2ecdc;font-weight:800;font-variant-numeric:tabular-nums;margin-top:2px}
+.tag span{color:#9aa0a2;font-weight:600;letter-spacing:.08em}
+#keys{position:absolute;left:16px;bottom:14px;display:grid;grid-template-columns:auto auto;gap:3px 10px;font-size:12px;color:#c9c3b3;text-shadow:0 1px 3px #000;background:rgba(10,12,13,.42);padding:10px 12px;border-left:2px solid #e3b23c;backdrop-filter:blur(3px)}
+#keys kbd{font:700 11px ui-monospace,Menlo,Consolas,monospace;color:#f2ecdc;letter-spacing:.04em}
+#top{position:absolute;right:14px;top:12px;display:flex;gap:8px;pointer-events:auto}
+button{font:700 11px ui-sans-serif,system-ui,sans-serif;letter-spacing:.12em;text-transform:uppercase;color:#f2ecdc;background:rgba(16,18,20,.6);border:1px solid rgba(233,226,208,.35);padding:8px 11px;border-radius:3px;cursor:pointer;touch-action:none}
+button:hover{border-color:#e3b23c;color:#e3b23c}
+button:focus-visible{outline:2px solid #e3b23c;outline-offset:2px}
+#dot{position:absolute;left:50%;top:50%;width:5px;height:5px;margin:-3px;border-radius:50%;border:1px solid rgba(242,236,220,.7);opacity:.6}
+#pad{position:absolute;right:14px;bottom:18px;display:none;grid-template-columns:repeat(3,64px);gap:10px;pointer-events:auto}
+#pad button{height:64px;border-radius:50%;padding:0;font-size:10px;background:rgba(16,18,20,.5)}
+#pad .big{background:rgba(227,178,60,.28);border-color:#e3b23c}
+#stick{position:absolute;display:none;width:110px;height:110px;border-radius:50%;border:1px solid rgba(242,236,220,.35);background:rgba(16,18,20,.25)}
+#knob{position:absolute;left:35px;top:35px;width:40px;height:40px;border-radius:50%;background:rgba(242,236,220,.55)}
+#ui.touch #pad{display:grid}#ui.touch #keys,#ui.touch #dot{display:none}
+#gate{position:fixed;inset:0;pointer-events:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:radial-gradient(ellipse at center,rgba(13,15,17,.72),rgba(13,15,17,.96));text-align:center;transition:opacity .35s;padding:20px}
+#gate h1{margin:0;font-size:clamp(26px,5vw,46px);font-weight:800;letter-spacing:.01em;color:#f2ecdc;text-wrap:balance}
+#gate p{margin:0;color:#b9b3a4;max-width:46ch;text-wrap:pretty}
+#gate .go{color:#e3b23c;font-weight:700;letter-spacing:.16em;text-transform:uppercase;font-size:12px;min-height:1.4em}
+#gate.off{opacity:0;pointer-events:none}
+@media (max-width:700px){#keys{display:none}.tag b{font-size:18px}}
+@media (prefers-reduced-motion:reduce){#gate{transition:none}}
+</style></head>
+<body>
+<div id="ui">
+  <div class="tag">Bay 03 · destruction test<b id="score">0 / 0</b><span id="sub">objects wrecked</span></div>
+  <div id="top"><button id="mute" data-act="mute">Sound on</button><button data-act="reset">Reset room</button></div>
+  <div id="keys">
+    <kbd>W A S D</kbd><span>move · <kbd>Shift</kbd> sprint · <kbd>Space</kbd> jump</span>
+    <kbd>Mouse</kbd><span>look (click to capture)</span>
+    <kbd>LMB / J</kbd><span>bat swing</span>
+    <kbd>RMB / K</kbd><span>ground slam</span>
+    <kbd>Q</kbd><span>gauntlet blast</span>
+    <kbd>E</kbd><span>grab · again or LMB to throw</span>
+    <kbd>R</kbd><span>reset room</span>
+  </div>
+  <div id="dot"></div>
+  <div id="stick"><div id="knob"></div></div>
+  <div id="pad">
+    <button data-act="blast">Blast</button><button data-act="smash">Slam</button><button data-act="jump">Jump</button>
+    <button data-act="grab">Grab</button><button class="big" data-act="swing">Swing</button><span></span>
+  </div>
+</div>
+<div id="gate"><h1>Bay 03 destruction test</h1><p>Everything in this room is built to be broken. Crates splinter plank by plank, glass shatters where you hit it, and the red drums do what the label says.</p><div class="go" id="go">Loading…</div></div>
+<script>
+// if start-up fails (no WebGL, or WebAssembly blocked by the host) say so instead of sitting on "Loading…"
+(function(){var started=false;function fail(e){if(window.__ready)return;var m=String((e&&(e.reason&&e.reason.message||e.message))||e||'');document.getElementById('go').textContent='Could not start: '+(/webgl/i.test(m)?'this browser has WebGL turned off.':/wasm|webassembly|compile/i.test(m)?'WebAssembly is blocked here.':m.slice(0,120));}
+addEventListener('error',fail);addEventListener('unhandledrejection',fail);})();
+</script>
+<script type="module" src="/src/room/main.js"></script>
+</body></html>

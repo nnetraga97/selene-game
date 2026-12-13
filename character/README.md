@@ -27,3 +27,20 @@ Useful query parameters for checking work: `?view=hero|front|back|left|right|pos
 ## Jiggle bones
 
 Bones driven at runtime rather than by keyframes: `ear.L/R`, `ruff.L/R`, `hemB.L/C/R`, `hemF.L/R`, `collar.L/R`, `canisters`, `charm`, `strap`, the `cable00`–`cable13` chain (pinned to `cable_anchor` on the gauntlet) and the `wire00`–`wire05` chain (pinned to `wire_anchor` on the head). `armfix.L/R` are helper bones that follow each upper arm at half rotation so the jacket shoulders keep their volume; they are baked into the clips. Keyframed face bones: `jaw`, `lid.L/R` (blink, squint), `eye.L/R` (gaze), `brow.L/R` (glare) and `snarl.L/R` (upper lip). Any engine's spring-bone system can take these over.
+
+## Destruction test room (playable)
+
+`viewer/room.html` is a third-person sandbox built around the same GLB: an industrial bay full of props that break apart physically.
+
+```
+cd viewer && npm install && npm run dev     # http://127.0.0.1:5173/room.html
+```
+
+- **Physics**: Rapier (WASM) at a fixed 60 Hz with render interpolation; a kinematic capsule controller for the character.
+- **Destruction** (`src/room/fracture.js`, `world.js`): every prop is an assembly of convex parts (planks, staves, hoops, panes). A hit frees the parts near the impact, shatters the ones that took the brunt by cutting their convex hulls with planes (grain-aware for wood, radial for glass), and leaves the rest standing as smaller rigid assemblies. Collisions do damage too, so thrown and falling objects break.
+- **Combat** (`src/room/player.js`): hits are traced from the animated bat bone, so things break where the bat actually passes. Ground slam, gauntlet blast, and grab/throw. Red drums explode and chain.
+- **Clips added for the game**: `Run`, `GroundSlam`, `GauntletBlast` (authored in `pipeline/anim.py`).
+- **Look**: procedural PBR textures, sun through real window openings with shadows, swinging pendant lamps on ball joints, room-captured reflections, ambient occlusion, bloom. The character keeps its cel shading.
+- **Controls**: WASD move, Shift sprint, Space jump, mouse look, LMB/J swing, RMB/K slam, Q blast, E grab/throw, R reset, M mute. Touch: left stick, right drag, on-screen buttons.
+- `?q=low|high` forces a quality tier; otherwise it is chosen by device and steps down if frames run long.
+- `node stage-room.mjs <quantised.glb>` after `npx vite build` writes a self-contained `dist-room/` for hosts that only serve html/js/json.

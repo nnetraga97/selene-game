@@ -6,9 +6,10 @@ const ramp = new THREE.DataTexture(new Uint8Array([R, R, R, R, M, L, L, L].flatM
 ramp.minFilter = ramp.magFilter = THREE.NearestFilter; ramp.needsUpdate = true;
 
 // hard rim light on edges that face up and away, plus a hard highlight on glossy parts (the key light rides with the camera)
-function stylise(m, gloss) {
+function stylise(m, gloss, cap = 0) {
   m.onBeforeCompile = (s) => {
     s.fragmentShader = s.fragmentShader.replace('#include <opaque_fragment>', `
+      ${cap ? `outgoingLight = min(outgoingLight, diffuseColor.rgb * ${cap.toFixed(2)});` : ''}
       vec3 tn = normalize(normal), tv = normalize(vViewPosition);
       float rim = (1.0 - clamp(dot(tn, tv), 0.0, 1.0)) * smoothstep(-0.15, 0.55, tn.y + tn.x * 0.35);
       outgoingLight += diffuseColor.rgb * step(0.6, rim) * 0.34;
@@ -16,10 +17,11 @@ function stylise(m, gloss) {
       outgoingLight += vec3(1.0, 0.97, 0.9) * step(${(1 - 0.05 * gloss).toFixed(3)}, sp) * ${(0.55 * Math.min(gloss, 1)).toFixed(2)};
       #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => 'toon' + gloss;
+  m.customProgramCacheKey = () => 'toon' + gloss + '/' + cap;
 }
 
-export function toonify(root, { outline = 0.0035 } = {}) {
+// cap: upper bound on lit colour as a multiple of the painted colour, for scenes with many bright lights
+export function toonify(root, { outline = 0.0035, cap = 0 } = {}) {
   const outlines = [];
   root.traverse((o) => {
     if (!o.isMesh || o.userData.isOutline) return;
@@ -27,7 +29,7 @@ export function toonify(root, { outline = 0.0035 } = {}) {
     const m = new THREE.MeshToonMaterial({ color: src.color, map: src.map, gradientMap: ramp, side: src.side,
       emissive: src.emissive, emissiveIntensity: src.emissiveIntensity, emissiveMap: src.emissiveMap });
     m.name = src.name;
-    stylise(m, src.roughness < 0.4 ? 1 : src.roughness < 0.56 ? 0.6 : 0);
+    stylise(m, src.roughness < 0.4 ? 1 : src.roughness < 0.56 ? 0.6 : 0, cap);
     o.material = m;
     if (o.userData.noOutline || /Whisker/.test(o.name) || new URLSearchParams(location.search).get('nohull')?.split(',').includes(o.name)) return;
     const hasCol = !!o.geometry.attributes.color;

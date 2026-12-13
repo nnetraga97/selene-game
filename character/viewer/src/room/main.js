@@ -1,0 +1,133 @@
+import * as THREE from 'three';
+import RAPIER from '@dimforge/rapier3d-compat';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { loadModel } from '../model.js';
+import { toonify } from '../toon.js';
+import { makeMaterials } from './materials.js';
+import { World } from './world.js';
+import { Fx } from './fx.js';
+import { buildLevel, ROOM } from './level.js';
+import { Player } from './player.js';
+import { Input } from './input.js';
+
+const q = new URLSearchParams(location.search);
+const $ = (id) => document.getElementById(id);
+const coarse = matchMedia('(pointer: coarse)').matches;
+let quality = q.get('q') || (coarse || Math.min(innerWidth, innerHeight) < 520 ? 'low' : 'high');
+const say = (t) => { $('go').textContent = t; };
+const nextFrame = () => new Promise((r) => setTimeout(r, 0));
+
+const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: q.has('shot') });
+let pixelRatio = Math.min(devicePixelRatio, quality === 'low' ? 1.25 : 1.5);
+renderer.setPixelRatio(pixelRatio); renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.NeutralToneMapping; renderer.toneMappingExposure = 1.05;
+document.body.insertBefore(renderer.domElement, document.body.firstChild);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x14181b); scene.fog = new THREE.FogExp2(0x1d2327, 0.03);
+const camera = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, 0.08, 60);
+
+say('Loading physics…'); await RAPIER.init();
+say('Mixing materials…'); await nextFrame();
+const mats = makeMaterials(quality);
+const fx = new Fx(scene);
+const world = new World(RAPIER, scene, mats.M, fx, { maxDebris: quality === 'low' ? 170 : 400 });
+say('Building the room…'); await nextFrame();
+const level = buildLevel(scene, world, mats, fx, quality);
+level.populate();
+// reflections come from the room itself
+{
+  const rt = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType }), cc = new THREE.CubeCamera(0.1, 40, rt); cc.position.set(0, 2.3, 0.5);
+  scene.updateMatrixWorld(true); level.update(0, 0); cc.update(renderer, scene);
+  const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromCubemap(rt.texture).texture; scene.environmentIntensity = 0.5; rt.dispose(); pm.dispose();
+}
+say('Waking the tiger…');
+const gltf = await loadModel();
+toonify(gltf.scene, { cap: 1.0 });
+gltf.scene.traverse((o) => { if (o.isMesh) { o.castShadow = !o.userData.isOutline; o.receiveShadow = false; } });
+scene.add(gltf.scene);
+const player = new Player(gltf, world, fx, level.spawn);
+const input = new Input(renderer.domElement, { root: $('ui'), stick: $('stick'), knob: $('knob') });
+input.onFirst = () => { fx.audio.unlock(); $('gate').classList.add('off'); };
+world.onDetonate = (p) => { const d = p.distanceTo(player.pos); fx.shake(Math.max(0, 0.6 - d * 0.06)); };
+
+// post
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: quality === 'low' ? 0 : 4 }));
+composer.setPixelRatio(pixelRatio); composer.setSize(innerWidth, innerHeight);
+composer.addPass(new RenderPass(scene, camera));
+let gtao = null;
+if (quality === 'high' && !q.has('noao')) { gtao = new GTAOPass(scene, camera, innerWidth, innerHeight); gtao.blendIntensity = 0.85; gtao.updateGtaoMaterial({ radius: 0.45, distanceExponent: 1.2, thickness: 1.2, scale: 1.1, samples: 8 }); composer.addPass(gtao); }
+const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.3, 0.55, 0.95); composer.addPass(bloom);
+composer.addPass(new OutputPass());
+const grade = new ShaderPass({ uniforms: { tDiffuse: { value: null }, uT: { value: 0 }, uHit: { value: 0 } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
+  fragmentShader: 'uniform sampler2D tDiffuse; uniform float uT; uniform float uHit; varying vec2 vUv; void main(){ vec2 d=vUv-0.5; float r=length(d); vec2 o=d*r*uHit*0.03; vec4 c=vec4(texture2D(tDiffuse,vUv+o).r,texture2D(tDiffuse,vUv).g,texture2D(tDiffuse,vUv-o).b,1.0); c.rgb*=mix(0.6,1.0,smoothstep(0.86,0.28,r)); float n=fract(sin(dot(vUv*vec2(1733.0,977.0)+uT,vec2(12.9898,78.233)))*43758.5453); c.rgb+=(n-0.5)*0.022; gl_FragColor=c; }' });
+composer.addPass(grade);
+
+// camera rig
+const cam = { yaw: 0, pitch: 0.2, dist: 3.5, pos: new THREE.Vector3(level.spawn.x, 1.45, level.spawn.z), fwd: new THREE.Vector3(), t: 0 };
+const tv = new THREE.Vector3(), tv2 = new THREE.Vector3(), tv3 = new THREE.Vector3();
+function updateCamera(dt, real) {
+  const l = input.look(); cam.yaw -= l.x * 0.0024; cam.pitch = THREE.MathUtils.clamp(cam.pitch + l.y * 0.002, -0.55, 1.15); cam.dist = THREE.MathUtils.clamp(cam.dist + l.zoom * 0.35, 1.8, 5.5);
+  const cp = Math.cos(cam.pitch); cam.fwd.set(-Math.sin(cam.yaw) * cp, -Math.sin(cam.pitch), -Math.cos(cam.yaw) * cp);
+  const right = tv.set(Math.cos(cam.yaw), 0, -Math.sin(cam.yaw));
+  const target = tv2.copy(gltf.scene.position); target.y += 1.42; target.addScaledVector(right, 0.34);
+  cam.pos.lerp(target, 1 - Math.exp(-real * 16));
+  let d = cam.dist; const dir = tv3.copy(cam.fwd).multiplyScalar(-1);
+  const hit = world.world.castRay(new RAPIER.Ray(cam.pos, dir), d + 0.3, true, RAPIER.QueryFilterFlags.ONLY_FIXED);
+  if (hit) d = Math.max(0.5, Math.min(d, (hit.timeOfImpact ?? hit.toi) - 0.25));
+  camera.position.copy(cam.pos).addScaledVector(dir, d);
+  cam.t += real; const s = fx.trauma * fx.trauma;
+  camera.position.x += Math.sin(cam.t * 47) * 0.07 * s; camera.position.y += Math.sin(cam.t * 61 + 1) * 0.07 * s; camera.position.z += Math.sin(cam.t * 53 + 2) * 0.05 * s;
+  camera.lookAt(tv.copy(camera.position).add(cam.fwd)); camera.rotateZ(Math.sin(cam.t * 39) * 0.025 * s);
+  const fov = 58 + (player.speed > 4.2 ? 4 : 0); if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, real * 5); camera.updateProjectionMatrix(); }
+  fx.audio.listener.copy(camera.position); grade.uniforms.uHit.value = s * 1.1; grade.uniforms.uT.value = cam.t % 10;
+}
+
+function reset() { world.clear(); for (const d of fx.decals) d.visible = false; level.populate(); player.reset(); }
+let shown = '';
+function hud() { const s = `${world.stats.wrecked} / ${world.stats.total}`; if (s !== shown) { shown = s; $('score').textContent = s; $('sub').textContent = world.stats.wrecked >= world.stats.total && world.stats.total ? 'bay cleared — press R' : 'objects wrecked'; } }
+
+let acc = 0, simTime = 0;
+function step(real) {
+  if (input.take('reset')) reset();
+  if (input.take('mute')) { fx.audio.setMuted(!fx.audio.muted); $('mute').textContent = fx.audio.muted ? 'Sound off' : 'Sound on'; }
+  const dt = real * fx.timeScale; simTime += dt;
+  player.control(input, cam.yaw, dt);
+  acc = Math.min(acc + dt, 0.1);
+  while (acc >= world.h) { player.tick(world.h); world.tick(); acc -= world.h; }
+  const alpha = acc / world.h;
+  world.sync(alpha, dt);
+  tv.copy(cam.fwd); player.frame(dt, alpha, tv);
+  level.update(dt, simTime);
+  updateCamera(dt, real);
+  fx.update(dt, real, renderer.domElement.height * 0.5 / Math.tan(camera.fov * Math.PI / 360));
+  hud();
+}
+
+// if the frame rate cannot hold, shed the costly passes first, then resolution
+let slow = 0, frames = 0, level2 = 0;
+function adapt(real) {
+  frames++; if (frames < 120 || q.has('q')) return;
+  slow = slow * 0.97 + (real > 0.03 ? 1 : 0) * 0.03;
+  if (slow > 0.6 && level2 < 3) { slow = 0; frames = 60; level2++;
+    if (level2 === 1 && gtao) gtao.enabled = false; else if (level2 <= 2) { pixelRatio = Math.max(1, pixelRatio * 0.75); renderer.setPixelRatio(pixelRatio); composer.setPixelRatio(pixelRatio); composer.setSize(innerWidth, innerHeight); } else { level.sun.shadow.mapSize.set(1024, 1024); level.sun.shadow.map?.dispose(); level.sun.shadow.map = null; bloom.enabled = false; } }
+}
+
+const clock = new THREE.Clock();
+function frame() {
+  const real = Math.min(clock.getDelta(), 0.05);
+  step(real); adapt(real);
+  composer.render(real);
+  window.__ready = true;
+  if (!q.has('manual')) requestAnimationFrame(frame);
+}
+addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
+say(coarse ? 'Touch to start' : 'Click or press any key to start');
+if (q.has('auto')) $('gate').classList.add('off');
+Object.assign(window, { __game: { world, player, fx, input, cam, level, scene, camera, renderer, composer, step, reset, render: () => composer.render(1 / 60), THREE } });
+frame();
