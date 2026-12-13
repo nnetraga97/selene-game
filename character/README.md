@@ -28,22 +28,24 @@ Useful query parameters for checking work: `?view=hero|front|back|left|right|pos
 
 Bones driven at runtime rather than by keyframes: `ear.L/R`, `ruff.L/R`, `hemB.L/C/R`, `hemF.L/R`, `collar.L/R`, `canisters`, `charm`, `strap`, the `cable00`–`cable13` chain (pinned to `cable_anchor` on the gauntlet) and the `wire00`–`wire05` chain (pinned to `wire_anchor` on the head). `armfix.L/R` are helper bones that follow each upper arm at half rotation so the jacket shoulders keep their volume; they are baked into the clips. Keyframed face bones: `jaw`, `lid.L/R` (blink, squint), `eye.L/R` (gaze), `brow.L/R` (glare) and `snarl.L/R` (upper lip). Any engine's spring-bone system can take these over.
 
-## The Net Loft (playable starting room)
+## The hideout (playable starting room)
 
-`viewer/room.html` is a short third-person scene built around the same GLB: a fisher's boathouse on stilts at sunset. Three tide shells are hidden inside things that break; find them and the bar lifts off the sea doors, which swing open onto a jetty.
+`viewer/room.html` is a third-person hub built around the same GLB: a hall, a practice range, a fireside lounge and a hidden room, all full of scanned props that break apart physically.
 
-```
+```sh
 cd viewer && npm install && npm run dev     # http://127.0.0.1:5173/room.html
 ```
 
-WASD move, Shift run, Space jump, LMB swing, RMB slam, Q blast, E lift/throw, R start over, P free camera, H controls. Touch and gamepad work too.
+Controls: WASD move, Shift sprint, Space jump, mouse look, LMB/J swing, RMB/K slam (plunge in the air), Q blast, E use a station / grab / throw, B shop, P viewing mode, T task list, R reset. Touch and gamepad work too. `?q=low|high` forces a quality tier.
 
-- **Room** (`room-assets/room.py`): the whole building (timber frame, thatch, board walls, sleeping platform, shelves, rowboat on trestles, jetty and beacon arch) is modelled in script with hand-painted flat textures, and its sky and bounce light is baked to a lightmap with Cycles.
-- **Level** (`viewer/src/room/level.js`): sky and sea shaders, the low sun with light shafts, hanging lanterns on ball joints, nets, floats and other dressing, and the layout of everything breakable.
-- **Objective** (`viewer/src/room/objective.js`): the shell hunt, the one-at-a-time control prompts, the door sequence and the ending.
-- **Props** (`room-assets/`, output in `out/room/`): CC0 photo-scans from Poly Haven, pre-fractured offline in Blender (`build_props.py`) into parts and shards with capped interior faces. At runtime (`viewer/src/room/world.js`) damage frees the parts near a hit and regroups what is still connected.
-- **Character** (`viewer/src/room/player.js`): capsule controller with coyote time, jump buffering and variable jump height; clips are split into legs / body / gauntlet arm. Hits are traced from the animated bat bone.
-- **Look**: baked GI + real-time sun shadows, ACES tone mapping with one colour grade over everything, room-captured reflections, GTAO, bloom. The character keeps its cel shading.
+What is in it:
+
+- **Hall**: deploy board (timed wreck run, target rush, free roam), shop (scrap buys bat, speed and jump upgrades), records and news boards, a vent behind a grate.
+- **Range**: enemy dummies with damage numbers and a friendly one, target rounds, jump pad, climbing rope, overcharge switch, fireworks, ball juggling, snowballs, a strongbox that pays scrap.
+- **Lounge**: fireplace, moves stand, viewing mode, trophy shelf (one trinket per finished task), teleporter to the range.
+- **Hidden room**: reached through the hall vent or the boarded doorway off the range catwalk.
+
+Code: `src/room/level.js` (baked shell and breakable layout), `hideout.js` (range, lounge, hidden room, tasks), `hub.js` (stations, scrap, shop, runs, teleporter, vents), `world.js` (physics and fracture), `player.js`.
 
 Rebuilding the room assets needs Blender's Python module (`bpy`) and network access to Poly Haven:
 

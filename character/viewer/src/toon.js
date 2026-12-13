@@ -6,18 +6,13 @@ const ramp = new THREE.DataTexture(new Uint8Array([R, R, R, R, M, L, L, L].flatM
 ramp.minFilter = ramp.magFilter = THREE.NearestFilter; ramp.needsUpdate = true;
 
 // hard rim light on edges that face up and away, plus a hard highlight on glossy parts (the key light rides with the camera)
-// uTint: colour of the light where the character stands (set by the game each frame); uRim: colour of the back light
-export const toonUniforms = { uTint: { value: new THREE.Color(1, 1, 1) }, uRim: { value: new THREE.Color(1, 1, 1) } };
 function stylise(m, gloss, cap = 0) {
   m.onBeforeCompile = (s) => {
-    s.uniforms.uTint = toonUniforms.uTint; s.uniforms.uRim = toonUniforms.uRim;
-    s.fragmentShader = 'uniform vec3 uTint; uniform vec3 uRim;\n' + s.fragmentShader;
     s.fragmentShader = s.fragmentShader.replace('#include <opaque_fragment>', `
       ${cap ? `outgoingLight = min(outgoingLight, diffuseColor.rgb * ${cap.toFixed(2)});` : ''}
       vec3 tn = normalize(normal), tv = normalize(vViewPosition);
       float rim = (1.0 - clamp(dot(tn, tv), 0.0, 1.0)) * smoothstep(-0.15, 0.55, tn.y + tn.x * 0.35);
-      outgoingLight *= uTint;
-      outgoingLight += diffuseColor.rgb * uRim * step(0.6, rim) * 0.34;
+      outgoingLight += diffuseColor.rgb * step(0.6, rim) * 0.34;
       float sp = dot(tn, normalize(normalize(vec3(-0.45, 0.65, 0.6)) + tv));
       outgoingLight += vec3(1.0, 0.97, 0.9) * step(${(1 - 0.05 * gloss).toFixed(3)}, sp) * ${(0.55 * Math.min(gloss, 1)).toFixed(2)};
       #include <opaque_fragment>`);

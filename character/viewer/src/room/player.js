@@ -43,16 +43,17 @@ class Layers {
 }
 
 export class Player {
-  constructor(gltf, world, fx, spawn, spawnYaw = Math.PI) {
-    this.root = gltf.scene; this.world = world; this.fx = fx; this.spawn = spawn.clone(); this.spawnYaw = spawnYaw;
+  constructor(gltf, world, fx, spawn) {
+    this.root = gltf.scene; this.world = world; this.fx = fx; this.spawn = spawn.clone();
     const R = world.R;
     this.radius = 0.27; this.half = 0.56; this.cy = this.radius + this.half + 0.03;
-    this.body = world.world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased().setTranslation(spawn.x, spawn.y + this.cy, spawn.z));
+    this.mod = { power: 1, speed: 1, jump: 0 };
+    this.body = world.world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased().setTranslation(spawn.x, this.cy, spawn.z));
     this.collider = world.world.createCollider(R.ColliderDesc.capsule(this.half, this.radius).setCollisionGroups(GROUPS.player).setFriction(0), this.body);
     const c = this.ctrl = world.world.createCharacterController(0.025);
     c.enableAutostep(0.34, 0.18, false); c.enableSnapToGround(0.22); c.setApplyImpulsesToDynamicBodies(true); c.setCharacterMass(75); c.setMaxSlopeClimbAngle(0.9); c.setMinSlopeSlideAngle(0.7);
-    this.pos = new THREE.Vector3(spawn.x, spawn.y + this.cy, spawn.z); this.p0 = this.pos.clone(); this.vel = new THREE.Vector3(); this.grounded = true; this.airT = 0; this.coyote = 0; this.jumpBuf = 0; this.jumped = false; this.peakY = this.pos.y;
-    this.yaw = spawnYaw; this.wish = new THREE.Vector3(); this.speed = 0;
+    this.pos = new THREE.Vector3(spawn.x, this.cy, spawn.z); this.p0 = this.pos.clone(); this.vel = new THREE.Vector3(); this.grounded = true; this.airT = 0; this.coyote = 0; this.jumpBuf = 0; this.jumped = false; this.peakY = this.pos.y;
+    this.yaw = Math.PI; this.wish = new THREE.Vector3(); this.speed = 0;
     this.bones = {}; this.root.traverse((o) => { if (o.isBone) this.bones[o.name] = o; });
     this.bat = this.bones.bat; this.hand = this.bones.handL;
     this.mixer = new THREE.AnimationMixer(this.root); this.layers = new Layers(this.mixer, gltf.animations);
@@ -66,8 +67,9 @@ export class Player {
     world.onLose = (e) => { if (e === this.held) this.held = null; if (e === this.target) this.target = null; };
   }
 
+  warp(x, y, z, yaw) { this.pos.set(x, y + this.cy, z); this.p0.copy(this.pos); this.vel.set(0, 0, 0); this.body.setTranslation(this.pos, true); this.yaw = yaw; this.rope = null; this.endAttack(true); this.grounded = true; }
   reset() {
-    this.pos.set(this.spawn.x, this.spawn.y + this.cy, this.spawn.z); this.p0.copy(this.pos); this.vel.set(0, 0, 0); this.body.setTranslation(this.pos, true); this.yaw = this.spawnYaw;
+    this.pos.set(this.spawn.x, this.cy, this.spawn.z); this.p0.copy(this.pos); this.vel.set(0, 0, 0); this.body.setTranslation(this.pos, true); this.yaw = Math.PI;
     this.held = null; this.target = null; this.rope = null; this.endAttack(true); this.springs.reset(); this.haveTip = false; this.airW = 0; this.landT = 9; this.grounded = true;
   }
 
@@ -80,7 +82,8 @@ export class Player {
     this.hitSet.clear(); this.slammed = false; this.fired = false; this.queued = null; this.landed = false; this.swished = false;
     this.plunge = type === 'smash' && !this.grounded; this.plungeK = this.plunge ? 1 : 0;
     if (this.plunge) { this.atkT = 0.5; this.vel.y = Math.min(this.vel.y, 1.5); this.vel.x *= 0.4; this.vel.z *= 0.4; }
-      }
+
+  }
   endAttack(now = false) { this.state = 'move'; this.plunge = false; if (now) { this.atk = null; this.prev = null; this.atkW = 0; } }
 
   // turn an attack toward the nearest thing worth hitting that is roughly where the camera points
@@ -117,11 +120,11 @@ export class Player {
     if (input.take('jump')) { this.jumpBuf = 0.13; this.jumpKey = input.keys.has('Space'); }
     this.jumpBuf -= dt;
     const rooted = this.state === 'attack' && this.atk.rooted;
-    if (this.jumpBuf > 0 && this.coyote > 0 && !rooted) { this.vel.y = this.over ? 7.4 : 6.4; this.grounded = false; this.coyote = 0; this.jumpBuf = 0; this.jumped = true; this.jumpT = 0; this.airT = Math.max(this.airT, 0.01); this.fx.dust(a3.set(this.pos.x, this.pos.y - this.cy + 0.05, this.pos.z), 3, [0.6, 0.57, 0.52], 0.2, 0.2, 0.3); }
+    if (this.jumpBuf > 0 && this.coyote > 0 && !rooted) { this.vel.y = (this.over ? 7.4 : 6.4) + this.mod.jump; this.grounded = false; this.coyote = 0; this.jumpBuf = 0; this.jumped = true; this.jumpT = 0; this.airT = Math.max(this.airT, 0.01); this.fx.dust(a3.set(this.pos.x, this.pos.y - this.cy + 0.05, this.pos.z), 3, [0.6, 0.57, 0.52], 0.2, 0.2, 0.3); }
     if (this.jumped && this.jumpKey && !input.keys.has('Space') && this.vel.y > 2.6) { this.vel.y *= 0.55; this.jumpKey = false; }   // short hop
     let target = 0, turn = null;
     const k0 = this.state === 'attack' ? this.atk.move : 1;
-    if (mag > 0.05) { target = (sprint && this.state === 'move' && !this.held ? 5.3 : 3.5) * mag * k0 * (this.over ? 1.3 : 1); if (this.state === 'move') turn = Math.atan2(this.wish.x, this.wish.z); }
+    if (mag > 0.05) { target = (sprint && this.state === 'move' && !this.held ? 5.3 : 3.5) * mag * k0 * (this.over ? 1.3 : 1) * this.mod.speed; if (this.state === 'move') turn = Math.atan2(this.wish.x, this.wish.z); }
     if (this.state === 'attack') turn = this.faceTarget;
     else if (this.held && (mag <= 0.05 || true)) turn = Math.atan2(f.x, f.z);
     const k = Math.min(1, (this.grounded ? (target > 0.1 ? 14 : 18) : 3.2) * dt);
@@ -150,13 +153,14 @@ export class Player {
     } else { this.airT += h; this.coyote -= h; this.peakY = Math.max(this.peakY, this.pos.y); }
     if (m.y < this.vel.y * h * 0.5 && this.vel.y > 0) this.vel.y = 0;          // bumped a ceiling or prop overhead
     this.pos.x += m.x; this.pos.y += m.y; this.pos.z += m.z;
-    if (this.pos.y < -5) { this.pos.set(this.spawn.x, this.spawn.y + this.cy + 0.5, this.spawn.z); this.vel.set(0, 0, 0); }
+    if (this.pos.y < -5) { this.pos.set(this.spawn.x, this.cy + 0.5, this.spawn.z); this.vel.set(0, 0, 0); }
     this.body.setNextKinematicTranslation(this.pos);
     if (this.held) this.carry(h);
   }
 
   land(drop, speed) {
     const k = clamp((speed - 3) / 9, 0, 1), feet = a1.set(this.pos.x, this.pos.y - this.cy + 0.05, this.pos.z);
+   
     if (speed > 3) { this.landT = 0; this.landK = 0.45 + 0.55 * k; this.fx.dust(feet, 4 + Math.round(8 * k), [0.6, 0.57, 0.52], 0.25 + 0.3 * k, 0.3, 0.35 + 0.2 * k); }
     if (k > 0.45) this.fx.shake(0.18 * k);
     void drop;
@@ -174,12 +178,13 @@ export class Player {
   }
   grab() {
     const best = this.grabOverride?.() || this.pick();
-    if (!best) return;
+    if (!best) { return; }
     this.hold(best);
   }
   hold(best) {
     this.held = best; this.target = null; best.held = true; best.body.setGravityScale(0, true); best.body.wakeUp();
     for (let i = 0; i < best.body.numColliders(); i++) best.body.collider(i).setCollisionGroups(GROUPS.debris);
+   
   }
   carry(h) {
     const e = this.held, b = e.body, t = b.translation(), c = this.world.position(e, a1), off = a2.set(c.x - t.x, c.y - t.y, c.z - t.z);
@@ -237,7 +242,7 @@ export class Player {
     if (cur) L.time(cur.clip, this.atkT);
     L.apply();
     this.mixer.update(0);
-    if (this.grounded && sp > 1.2) { const ph = Math.floor((this.runT / L.dur.Run) * 2); if (ph !== this.stepPhase) { this.stepPhase = ph; if (this.pos.y - this.cy > -0.3) this.fx.dust(a1.set(root.position.x, root.position.y + 0.04, root.position.z), sp > 3.5 ? 3 : 1, [0.78, 0.66, 0.5], 0.12, 0.18, 0.22); } }
+    if (this.grounded && sp > 1.2) { const ph = Math.floor((this.runT / L.dur.Run) * 2); if (ph !== this.stepPhase) { this.stepPhase = ph; } }
     root.updateMatrixWorld(true);
     this.springs.update(dt);
     // bat segment in world space
@@ -250,7 +255,7 @@ export class Player {
     if (this.state === 'attack' && A.win && dt > 0) {
       const ct = this.atkT;
       if (ct >= A.win[0] && ct <= A.win[1]) {
-       
+        if (!this.swished) { this.swished = true; }
         const n = Math.min(12, Math.max(1, Math.ceil(this.tip.distanceTo(this.tipPrev) / 0.14)));
         for (let i = 1; i <= n; i++) {
           const g = a2.lerpVectors(this.gripPrev, this.grip, i / n).clone(), t = a3.lerpVectors(this.tipPrev, this.tip, i / n).clone();
@@ -278,7 +283,7 @@ export class Player {
     const c = this.world.position(e, a4), seg = a1.subVectors(t, g), k = THREE.MathUtils.clamp(a4.clone().sub(g).dot(seg) / seg.lengthSq(), 0.25, 1);
     const p = g.clone().addScaledVector(seg, k); p.lerp(c, Math.min(0.5, e.radius > 0.2 ? 0.25 : 0.6));
     const dir = this.tipVel.clone().normalize(); dir.y += 0.12; dir.normalize();
-    const J = this.atk.J * (0.65 + 0.35 * Math.min(1, speed / 12));
+    const J = this.atk.J * (0.65 + 0.35 * Math.min(1, speed / 12)) * this.mod.power;
     this.world.strike(e, p, J, dir, this.atkType === 'smash' ? 11 : 8);
     this.fx.impact?.(p, dir, e);
     if (!this.landed) { this.landed = true; this.fx.hitstop(this.atk.stop); this.fx.shake(this.atk.shake); }
@@ -289,14 +294,15 @@ export class Player {
     this.slammed = true; this.landed = true;
     const p = new THREE.Vector3(this.tip.x, this.root.position.y, this.tip.z);
     const pk = this.plungeK || 0; this.plungeK = 0;
-    this.world.explode(p, 2.9 + 0.9 * pk, 240 + 130 * pk, { lift: 1.1, push: 7 + 3 * pk });
+    this.world.explode(p, 2.9 + 0.9 * pk, (240 + 130 * pk) * this.mod.power, { lift: 1.1, push: 7 + 3 * pk });
     this.fx.decal(p, 2.8, 'crack'); this.fx.ring(new THREE.Vector3(p.x, p.y + 0.05, p.z), 0.2, 3.1, 0.4, 0xffe2b0);
     this.fx.dust(new THREE.Vector3(p.x, p.y + 0.08, p.z), 34, [0.66, 0.63, 0.58], 1.2, 0.9, 0.8); this.fx.chips(p, UP, [0.5, 0.48, 0.45], 26, 5); this.fx.sparks(p, UP, 18);
-    this.fx.flash(new THREE.Vector3(p.x, p.y + 0.4, p.z), 0xffd9a0, 14, 0.25); this.fx.shake(0.85); this.fx.hitstop(0.1);
+    this.fx.flash(new THREE.Vector3(p.x, p.y + 0.4, p.z), 0xffd9a0, 14, 0.25);
+    this.fx.shake(0.85); this.fx.hitstop(0.1);
   }
 
   blast() {
-    const o = this.hand.getWorldPosition(new THREE.Vector3()), dir = this.fwd.clone(), R = 6.5, J0 = ATTACKS.blast.J;
+    const o = this.hand.getWorldPosition(new THREE.Vector3()), dir = this.fwd.clone(), R = 6.5, J0 = ATTACKS.blast.J * this.mod.power;
     for (const e of [...this.world.ents.values()]) {
       if (e.dead || e === this.held) continue;
       const c = this.world.position(e, new THREE.Vector3()), v = c.clone().sub(o), d = v.length(); if (d > R) continue;

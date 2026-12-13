@@ -1,4 +1,4 @@
-// Textures drawn at start-up: nets, the rug, far islands, impact decals.
+// Painted markings and impact decals (drawn at start-up; everything else in the room is scanned).
 import * as THREE from 'three';
 
 function canvasTex(w, h, draw) {
@@ -6,24 +6,18 @@ function canvasTex(w, h, draw) {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
 }
 
-// knotted net: diamond mesh with alpha
-export const netTex = () => { const t = canvasTex(256, 256, (g, w) => {
-  g.clearRect(0, 0, w, w); g.strokeStyle = '#e9dcc0'; g.lineWidth = 5; g.lineCap = 'round'; const n = 4, s = w / n;
-  for (let i = -n; i <= n * 2; i++) { g.beginPath(); g.moveTo(i * s, 0); g.lineTo(i * s + w, w); g.stroke(); g.beginPath(); g.moveTo(i * s, 0); g.lineTo(i * s - w, w); g.stroke(); }
-  g.fillStyle = '#c9b68e'; for (let j = 0; j <= n * 2; j++) for (let i = 0; i <= n * 2; i++) if ((i + j) % 2 === 0) { g.beginPath(); g.arc(i * s / 2, j * s / 2, 6, 0, 7); g.fill(); }
-}); t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; };
-// woven floor rug: cream field, coral and teal bands, fringe at the short ends
-export const rugTex = () => canvasTex(512, 336, (g, w, h) => {
-  g.fillStyle = '#d9c9a0'; g.fillRect(0, 0, w, h);
-  for (let y = 0; y < h; y += 4) { g.fillStyle = `rgba(${90 + Math.random() * 40},${70 + Math.random() * 30},40,${0.05 + Math.random() * 0.08})`; g.fillRect(0, y, w, 2); }
-  const band = (x, bw, c) => { g.fillStyle = c; g.fillRect(x, 14, bw, h - 28); g.fillRect(w - x - bw, 14, bw, h - 28); };
-  band(34, 26, '#c9553c'); band(68, 8, '#2e8f88'); band(84, 14, '#e8dcc0'); band(106, 8, '#c9553c');
-  g.strokeStyle = '#2e8f88'; g.lineWidth = 5; for (let i = 0; i < 5; i++) { const cx = w / 2 + (i - 2) * 46; g.beginPath(); g.moveTo(cx, h / 2 - 54); g.lineTo(cx + 23, h / 2); g.lineTo(cx, h / 2 + 54); g.lineTo(cx - 23, h / 2); g.closePath(); g.stroke(); }
-  g.fillStyle = '#c9553c'; for (let i = 0; i < 5; i++) { const cx = w / 2 + (i - 2) * 46; g.beginPath(); g.moveTo(cx, h / 2 - 20); g.lineTo(cx + 9, h / 2); g.lineTo(cx, h / 2 + 20); g.lineTo(cx - 9, h / 2); g.fill(); }
-  g.strokeStyle = 'rgba(60,40,20,0.35)'; g.lineWidth = 6; g.strokeRect(10, 10, w - 20, h - 20);
-  g.globalCompositeOperation = 'destination-out'; for (let y = 0; y < h; y += 7) { g.fillStyle = 'rgba(0,0,0,1)'; g.fillRect(0, y, 9 + Math.random() * 3, 3); g.fillRect(w - 9 - Math.random() * 3, y, 14, 3); }
+export const stencil = (text, { w = 512, h = 128, color = '#d9d2bd', font = 86, alpha = 0.8 } = {}) => canvasTex(w, h, (g) => {
+  g.font = `900 ${font}px "Arial Narrow", Impact, system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = color; g.globalAlpha = alpha;
+  g.fillText(text, w / 2, h / 2 + 4);
+  g.globalCompositeOperation = 'destination-out'; g.globalAlpha = 1;
+  for (let i = 0; i < 900; i++) { g.fillStyle = `rgba(0,0,0,${Math.random() * 0.5})`; g.fillRect(Math.random() * w, Math.random() * h, 2 + Math.random() * 7, 1 + Math.random() * 3); }
 });
-// four island silhouettes side by side, fading into haze at the waterline
+export const hazardTex = () => canvasTex(256, 64, (g, w, h) => {
+  g.fillStyle = '#d6a416'; g.fillRect(0, 0, w, h); g.fillStyle = '#15130f';
+  for (let x = -h; x < w + h; x += 64) { g.beginPath(); g.moveTo(x, h); g.lineTo(x + 32, h); g.lineTo(x + 32 + h, 0); g.lineTo(x + h, 0); g.fill(); }
+  g.globalCompositeOperation = 'destination-out';
+  for (let i = 0; i < 500; i++) { g.fillStyle = `rgba(0,0,0,${Math.random() * 0.45})`; g.fillRect(Math.random() * w, Math.random() * h, 1 + Math.random() * 9, 1 + Math.random() * 2); }
+});
 export function decalTextures() {
   return {
     crack: canvasTex(512, 512, (g, w) => {

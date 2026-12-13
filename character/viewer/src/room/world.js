@@ -302,6 +302,8 @@ export class World {
       if (e === exclude || e.dead) continue;
       const c = this.position(e, new THREE.Vector3()), dv = c.clone().sub(point), d = Math.max(0, dv.length() - e.radius * 0.6);
       if (d > radius) continue;
+      // switches, dummies and targets do not react through a wall
+      if (e.proxy) { const o = v2.set(point.x, point.y + 0.5, point.z), to = v3.copy(c).sub(o), len = to.length(); if (len > 0.3 && this.world.castRay(new this.R.Ray(o, to.multiplyScalar(1 / len)), len - 0.1, true, undefined, grp(15, 1))) continue; }
       const f = Math.pow(1 - d / radius, 1.4), dir = dv.setY(dv.y + lift * (dv.length() + 0.3)).normalize();
       const hit = c.clone().addScaledVector(dir, -Math.min(e.radius * 0.7, c.distanceTo(point)));
       if (!this.damage(e, hit, Jmax * f, dir) && !e.dead) { e.body.applyImpulseAtPoint(v1.copy(dir).multiplyScalar(Math.min(Jmax * f, e.mass * push * f)), hit, true); }
