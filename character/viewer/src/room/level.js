@@ -1,193 +1,275 @@
-// The room: static architecture, lighting, atmosphere, and the layout of everything breakable.
+// The room: baked architecture (room-assets/room.py), lights, fixtures, atmosphere, and the layout of everything breakable.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import * as P from './props.js';
-import { stencil, hazardTex } from './materials.js';
+import { stencil, hazardTex } from './decals.js';
 
-export const ROOM = { w: 14, d: 11, h: 5 };
-const H = Math.PI / 2;
+const H = Math.PI / 2, UPV = new THREE.Vector3(0, 1, 0);
 
-function boxGeo(w, h, d, k = 0.4) {           // box with UVs in metres * k so textures tile evenly
-  const g = new THREE.BoxGeometry(w, h, d), uv = g.attributes.uv, dims = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];
-  for (let f = 0; f < 6; f++) for (let i = 0; i < 4; i++) { const j = f * 4 + i; uv.setXY(j, uv.getX(j) * dims[f][0] * k, uv.getY(j) * dims[f][1] * k); }
-  return g;
-}
-
-export function buildLevel(scene, world, mats, fx, quality) {
-  const { M, T, std } = mats, { w: W, d: D, h: HT } = ROOM, hw = W / 2, hd = D / 2;
-  const S = (tex, o) => std(tex, { vertexColors: false, ...o });
-  const mat = {
-    floor: S(T.concrete, { color: 0xb9b4ac, envMapIntensity: 0.9 }), brick: S(T.brick, { color: 0xcfc8ba }), dado: S(T.brick, { color: 0x3f6258 }),
-    steel: S(T.steel, { color: 0x5c6066 }), beam: S(T.metal, { color: 0x7a2f22 }), ceil: S(T.corrugated, { color: 0x6b6d70, side: THREE.DoubleSide }), door: S(T.corrugated, { color: 0x56707a }),
-    duct: S(T.steel, { color: 0xb4b8bc }), pipe: S(T.metal, { color: 0xb88a2a }), pipe2: S(T.metal, { color: 0x3c6f93 }), trim: S(T.metal, { color: 0x24272a }),
-  };
+export function buildLevel(scene, world, assets, fx, quality) {
+  const room = assets.room, [W, HT, D] = room.size, X0 = -W / 2, X1 = W / 2, Z0 = -D / 2, Z1 = D / 2, L = room.lights;
   const statics = new THREE.Group(); scene.add(statics);
-  const add = (geo, m, x, y, z, { cast = true, recv = true, ry = 0, rx = 0, rz = 0 } = {}) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.rotation.set(rx, ry, rz); o.castShadow = cast; o.receiveShadow = recv; o.matrixAutoUpdate = false; o.updateMatrix(); statics.add(o); return o; };
-  const solid = (w, h, d, m, x, y, z, o = {}) => { world.addStatic(w / 2, h / 2, d / 2, x, y, z); return add(boxGeo(w, h, d, o.k), m, x, y, z, o); };
 
-  // floor, ceiling, walls (the window wall is built from blocks so sunlight really comes through the openings)
-  world.addStatic(hw + 1, 0.5, hd + 1, 0, -0.5, 0); world.addStatic(hw + 1, 0.5, hd + 1, 0, HT + 0.5, 0);
-  const fg = new THREE.PlaneGeometry(W, D); fg.rotateX(-H); fg.attributes.uv.array.forEach((v, i, a) => { a[i] = v * (i % 2 ? D : W) / 3.6; });
-  add(fg, mat.floor, 0, 0, 0, { cast: false });
-  add(boxGeo(W + 0.6, 0.1, D + 0.6, 0.5), mat.ceil, 0, HT + 0.05, 0, { recv: false });
-  const wall = (w, h, d, x, y, z) => solid(w, h, d, mat.brick, x, y, z, { k: 0.42 });
-  wall(W + 0.6, HT, 0.3, 0, HT / 2, -hd - 0.15); wall(W + 0.6, HT, 0.3, 0, HT / 2, hd + 0.15); wall(0.3, HT, D, hw + 0.15, HT / 2, 0);
-  const win = { y0: 2.85, y1: 4.25, zs: [-3.3, 0, 3.3], w: 1.9 };
-  wall(0.3, win.y0, D, -hw - 0.15, win.y0 / 2, 0); wall(0.3, HT - win.y1, D, -hw - 0.15, (HT + win.y1) / 2, 0);
-  { const edges = [-hd, ...win.zs.flatMap((z) => [z - win.w / 2, z + win.w / 2]), hd]; for (let i = 0; i < edges.length; i += 2) wall(0.3, win.y1 - win.y0, edges[i + 1] - edges[i], -hw - 0.15, (win.y0 + win.y1) / 2, (edges[i] + edges[i + 1]) / 2); }
-  // painted dado with a steel rail
-  const dz = (len, x, z, ry) => { add(boxGeo(len, 1.25, 0.02, 0.42), mat.dado, x, 0.625, z, { ry, cast: false }); add(boxGeo(len, 0.05, 0.05), mat.trim, x, 1.27, z, { ry, cast: false }); };
-  dz(W, 0, -hd + 0.011, 0); dz(W, 0, hd - 0.011, 0); dz(D, -hw + 0.011, 0, H); dz(D, hw - 0.011, 0, H);
+  // ---- baked shell ------------------------------------------------------------------------------------
+  const lightmap = assets.tex(room.lightmap.file, { srgb: true, repeat: false });
+  lightmap.channel = 1; lightmap.anisotropy = 1; lightmap.generateMipmaps = false; lightmap.minFilter = THREE.LinearFilter;
+  const roomMats = {};
+  for (const [name, m] of Object.entries(room.meshes)) {
+    const s = m.streams, g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(s.pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(s.nor, 3, true));
+    g.setAttribute('uv', new THREE.BufferAttribute(s.uv, 2)); g.setAttribute('uv1', new THREE.BufferAttribute(s.uv2, 2)); g.setIndex(new THREE.BufferAttribute(s.idx, 1));
+    const mat = roomMats[name] = assets.pbr({ d: `${m.tex}_d.webp`, n: `${m.tex}_n.webp`, a: `${m.tex}_a.webp` }, { env: 0.22 });
+    mat.lightMap = lightmap; mat.lightMapIntensity = room.lightmap.range; mat.aoMapIntensity = 0.5;
+    if (name === 'floor') { mat.envMapIntensity = 0.5; mat.normalScale.setScalar(1.3); }
+    if (name === 'roof') mat.side = THREE.DoubleSide;
+    const mesh = new THREE.Mesh(g, mat); mesh.receiveShadow = true; mesh.castShadow = !['floor', 'roof', 'paint', 'shutter', 'plate'].includes(name);
+    mesh.matrixAutoUpdate = false; statics.add(mesh);
+  }
+  for (const [cx, cy, cz, hx, hy, hz] of room.colliders) world.addStatic(hx, hy, hz, cx, cy, cz);
 
-  // windows: frames, mullions and bright glass
-  const glow = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 2.7, 2.9), fog: false });
-  for (const z of win.zs) {
-    add(new THREE.PlaneGeometry(win.w, win.y1 - win.y0), glow, -hw - 0.28, (win.y0 + win.y1) / 2, z, { ry: H, cast: false, recv: false });
-    for (let i = 0; i <= 4; i++) add(boxGeo(0.05, win.y1 - win.y0, 0.05), mat.trim, -hw - 0.1, (win.y0 + win.y1) / 2, z - win.w / 2 + (win.w / 4) * i);
-    for (let i = 0; i <= 2; i++) add(boxGeo(0.05, 0.05, win.w), mat.trim, -hw - 0.1, win.y0 + ((win.y1 - win.y0) / 2) * i, z);
-    add(boxGeo(0.36, 0.06, win.w + 0.2), mat.trim, -hw - 0.1, win.y0 - 0.03, z);
+  // ---- daylight: glazing, skylights -------------------------------------------------------------------
+  const win = room.windows;
+  const paneTex = (() => {
+    const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d');
+    const gr = g.createLinearGradient(0, 0, 0, 256); gr.addColorStop(0, '#ffffff'); gr.addColorStop(0.7, '#e9eef2'); gr.addColorStop(1, '#b9c0c4'); g.fillStyle = gr; g.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 900; i++) { g.fillStyle = `rgba(${90 + Math.random() * 60},${85 + Math.random() * 50},${70 + Math.random() * 40},${Math.random() * 0.05})`; const s = 4 + Math.random() * 30; g.fillRect(Math.random() * 256, Math.random() * 256, s, s * (0.4 + Math.random() * 2)); }
+    g.strokeStyle = 'rgba(40,45,50,0.16)'; g.lineWidth = 1; for (let i = 0; i <= 16; i++) { g.beginPath(); g.moveTo(i * 16, 0); g.lineTo(i * 16, 256); g.moveTo(0, i * 16); g.lineTo(256, i * 16); g.stroke(); }
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(4, 3); return t;
+  })();
+  const glow = new THREE.MeshBasicMaterial({ map: paneTex, color: new THREE.Color(3.4, 3.5, 3.7), fog: false });
+  const sky = new THREE.MeshBasicMaterial({ map: paneTex, color: new THREE.Color(2.6, 2.9, 3.3), fog: false });
+  const addS = (geo, m, x, y, z, rot) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); if (rot) o.rotation.set(...rot); o.matrixAutoUpdate = false; o.updateMatrix(); statics.add(o); return o; };
+  for (const x of win.xs) addS(new THREE.PlaneGeometry(win.w, win.y1 - win.y0), glow, x, (win.y0 + win.y1) / 2, Z0 - 0.17);
+  for (const [x, y, z, w, l] of L.skylights) {
+    addS(new THREE.PlaneGeometry(w, l), sky, x, y - 0.01, z, [H, 0, 0]);
+    const fm = roomMats.steel; for (const dx of [-w / 2, w / 2]) addS(new THREE.BoxGeometry(0.06, 0.1, l + 0.1), fm, x + dx, y - 0.04, z); for (const dz of [-l / 2, 0, l / 2]) addS(new THREE.BoxGeometry(w + 0.1, 0.1, 0.06), fm, x, y - 0.04, z + dz);
   }
 
-  // steel: wall columns, roof trusses, purlins
-  const zsT = [-3.6, 0, 3.6];
-  for (const z of zsT) {
-    for (const sx of [-1, 1]) { solid(0.24, HT, 0.24, mat.beam, sx * (hw - 0.12), HT / 2, z + (sx < 0 ? 1.65 : 0), { k: 1 }); }
-    const parts = [], bx = (w, h, d, x, y, rz = 0) => { const g = boxGeo(w, h, d, 1); g.rotateZ(rz); g.translate(x, y, 0); parts.push(g); };
-    bx(W, 0.14, 0.14, 0, 4.2); bx(W, 0.14, 0.14, 0, 4.86);
-    for (let i = -6; i <= 6; i++) { bx(0.08, 0.6, 0.08, i * (W / 12.4), 4.53); if (i < 6) bx(0.07, 1.28, 0.07, (i + 0.5) * (W / 12.4), 4.53, (i % 2 ? 1 : -1) * 1.03); }
-    add(mergeGeometries(parts), mat.beam, 0, 0, z);
-  }
-  for (const x of [-5.2, -2.6, 0, 2.6, 5.2]) add(boxGeo(0.1, 0.12, D, 1), mat.steel, x, 4.94, 0, { cast: false });
-
-  // roller door, side door, services
-  add(boxGeo(3.6, 3.5, 0.08, 0.6), mat.door, 0, 1.75, hd - 0.05, { cast: false });
-  for (const sx of [-1, 1]) add(boxGeo(0.16, 3.6, 0.2, 1), mat.trim, sx * 1.88, 1.8, hd - 0.1);
-  add(boxGeo(3.92, 0.4, 0.3, 1), mat.trim, 0, 3.7, hd - 0.15);
-  const hz = hazardTex(); hz.wrapS = THREE.RepeatWrapping; hz.repeat.set(4, 1);
-  add(new THREE.PlaneGeometry(3.6, 0.3), new THREE.MeshStandardMaterial({ map: hz, roughness: 0.7 }), 0, 0.17, hd - 0.1, { ry: Math.PI, cast: false });
-  add(boxGeo(0.06, 2.1, 1.0, 1), S(T.metal, { color: 0x3b4a4f }), hw - 0.04, 1.05, 3.9, { cast: false }); add(boxGeo(0.04, 0.04, 0.14), mat.steel, hw - 0.09, 1.05, 3.52, { cast: false });
-  const cyl = (r, len, m, x, y, z, axis) => { const g = new THREE.CylinderGeometry(r, r, len, 14); if (axis === 'x') g.rotateZ(H); if (axis === 'z') g.rotateX(H); return add(g, m, x, y, z); };
-  cyl(0.07, W, mat.pipe, 0, 4.0, -hd + 0.14, 'x'); cyl(0.045, W, mat.pipe2, 0, 3.78, -hd + 0.1, 'x'); cyl(0.045, 3.78, mat.pipe2, 6.1, 1.89, -hd + 0.1, 'y');
-  for (let x = -6; x <= 6; x += 2) add(boxGeo(0.06, 0.4, 0.16), mat.trim, x, 3.9, -hd + 0.08, { cast: false });
-  { const g = new THREE.TorusGeometry(0.11, 0.016, 8, 20); add(g, S(T.metal, { color: 0xb3261c }), 6.1, 1.5, -hd + 0.2); }
-  solid(0.7, 0.55, D - 0.4, mat.duct, 4.6, 4.45, 0, { k: 0.8 }); for (let z = -4.5; z <= 4.5; z += 1.5) add(boxGeo(0.76, 0.61, 0.04), mat.duct, 4.6, 4.45, z, { cast: false });
-  add(boxGeo(0.12, 0.7, 0.5, 1), S(T.metal, { color: 0x6d7073 }), hw - 0.07, 1.7, -1.2, { cast: false }); cyl(0.02, 3.0, mat.steel, hw - 0.04, 3.55, -1.2, 'y');
-  const led = (c, y) => add(new THREE.SphereGeometry(0.014, 8, 6), new THREE.MeshBasicMaterial({ color: new THREE.Color(...c) }), hw - 0.14, y, -1.05, { cast: false, recv: false });
-  led([0.2, 3, 0.5], 1.9); led([3, 0.3, 0.2], 1.84);
-
-  // paint: bay number, floor line, hazard border by the door
-  const sign = (tex, w, h, x, y, z, rot, opacity = 1) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: tex, transparent: true, opacity, roughness: 0.8, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })); m.position.set(x, y, z); m.rotation.set(...rot); m.receiveShadow = true; m.renderOrder = 1; statics.add(m); return m; };
-  sign(stencil('BAY 03', { color: '#e8e1cc', font: 104 }), 3.2, 0.8, 1.2, 2.5, -hd + 0.03, [0, 0, 0], 0.85);
-  sign(stencil('KEEP CLEAR', { color: '#d6a416', font: 78 }), 2.6, 0.65, 0, 0.003, 4.2, [-H, 0, Math.PI], 0.8);
-  sign(stencil('TEST FLOOR · NO HELMET NO ENTRY', { w: 1024, color: '#d9d2bd', font: 54 }), 4.2, 0.52, hw - 0.03, 2.45, 0.8, [0, -H, 0], 0.7);
-  const hz2 = hazardTex(); hz2.wrapS = THREE.RepeatWrapping; hz2.repeat.set(9, 1);
-  sign(hz2, 9, 0.16, 0, 0.003, 2.9, [-H, 0, 0], 0.75);
-
-  // light: hazy sun through the windows, cool sky fill, warm practicals
-  scene.add(new THREE.HemisphereLight(0x9db4cf, 0x3a2f26, 0.85));
-  const sunDir = new THREE.Vector3(Math.cos(0.62), -Math.sin(0.62), 0.12).normalize();
-  const sun = new THREE.DirectionalLight(0xfff0d6, 5.2); sun.position.copy(sunDir).multiplyScalar(-22).add(new THREE.Vector3(-1.5, 0, 0)); sun.target.position.set(-1.5, 0, 0);
+  // ---- real-time lights (their bounce is in the lightmap) ---------------------------------------------
+  const toSun = new THREE.Vector3(...L.sun.dir).normalize(), sunDir = toSun.clone().negate();
+  const sun = new THREE.DirectionalLight(new THREE.Color(...L.sun.color), L.sun.strength);
+  sun.position.copy(toSun).multiplyScalar(24).add(new THREE.Vector3(0, 0, -1)); sun.target.position.set(0, 0, -1);
   sun.castShadow = true; const sm = quality === 'low' ? 1024 : 2048; sun.shadow.mapSize.set(sm, sm);
-  Object.assign(sun.shadow.camera, { left: -9, right: 9, top: 8, bottom: -8, near: 2, far: 42 }); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03; sun.shadow.radius = 3;
+  Object.assign(sun.shadow.camera, { left: -9.5, right: 9.5, top: 8, bottom: -8, near: 4, far: 44 }); sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.03; sun.shadow.radius = 2.5;
   scene.add(sun, sun.target);
-  for (const [x, y, z, c, i] of [[hw - 0.25, 2.9, 2.2, 0xffb070, 9], [0, 3.95, hd - 0.4, 0xffc890, 10], [-2.5, 2.9, -hd + 0.25, 0xffb070, 8], [4.2, 2.9, -hd + 0.25, 0xffb070, 8]]) {
-    const l = new THREE.PointLight(c, i, 9, 1.7); l.position.set(x, y, z); scene.add(l);
-    const g = new THREE.Mesh(new THREE.SphereGeometry(0.09, 12, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 2.1, 1.1) })); g.position.set(x + (x > 6 ? 0.12 : 0), y, z + (z < -5 ? -0.12 : z > 5 ? 0.12 : 0)); g.scale.set(1, 1.5, 1); statics.add(g);
-    add(boxGeo(0.2, 0.36, 0.2), mat.trim, g.position.x + (x > 6 ? 0.1 : 0), y, g.position.z + (z < -5 ? -0.1 : z > 5 ? 0.1 : 0), { cast: false });
+  const cd = (w) => w / (4 * Math.PI);
+  for (const p of L.tubes) { const l = new THREE.PointLight(new THREE.Color(...L.tube_color), cd(L.tube_power), 9, 2); l.position.set(p[0], p[1] - 0.12, p[2]); scene.add(l); }
+  for (const p of L.wall) { const l = new THREE.PointLight(new THREE.Color(...L.wall_color), cd(L.wall_power), 7, 2); l.position.set(p[0] + (p[0] > 0 ? -0.15 : 0.15), p[1], p[2]); scene.add(l); }
+
+  // ---- scanned fixtures -------------------------------------------------------------------------------
+  const fixture = (key, x, y, z, ry = 0, o = {}) => {
+    const def = assets.props[key]; if (!def) { console.warn('no fixture', key); return null; }
+    const m = new THREE.Mesh(world.geometry(def, def.pieces.map((_, i) => i), { caps: false }), assets.materials(def));
+    m.position.set(x, y, z); m.rotation.set(o.rx || 0, ry, o.rz || 0); m.castShadow = o.cast ?? true; m.receiveShadow = true; m.matrixAutoUpdate = false; m.updateMatrix(); statics.add(m);
+    if (o.solid) { const b = new THREE.Box3().setFromObject(m), s = b.getSize(new THREE.Vector3()), c = b.getCenter(new THREE.Vector3()); world.addStatic(s.x / 2, s.y / 2, s.z / 2, c.x, c.y, c.z); }
+    return m;
+  };
+  fixture('utilbox_a', X0 + 0.06, 0.0, 1.2, H, { solid: true }); fixture('utilbox_b', 3.55, 0.0, Z0 + 0.06, 0, { solid: true });
+  fixture('powerbox', X0 + 0.06, 1.75, -0.6, H); fixture('firealarm', X1 - 0.06, 1.45, 1.05, -H); fixture('firealarm', -2.2, 1.45, Z0 + 0.29, 0);
+  fixture('shutter', X0 + 0.02, 0, -4.6, H, { cast: false }); fixture('shutter', -1.6, 0, Z1 - 0.02, Math.PI, { cast: false });
+  for (const p of L.wall) fixture('walllamp', p[0] > 0 ? X1 - 0.06 : X0 + 0.06, p[1], p[2], p[0] > 0 ? -H : H);
+  const tubeGlow = new THREE.MeshBasicMaterial({ color: new THREE.Color(...L.tube_color).multiplyScalar(5) });
+  for (const p of L.tubes) { fixture('tube', p[0], p[1] + 0.07, p[2], 0, { cast: false }); addS(new THREE.CylinderGeometry(0.014, 0.014, 0.86, 8), tubeGlow, p[0], p[1] + 0.02, p[2], [0, 0, H]); }
+  { // duct run above the east side, with vents
+    const d = assets.props.duct, long = d.size.z > d.size.x ? 'z' : 'x', len = Math.max(d.size.x, d.size.z), x = X1 - 1.15, y = 3.93;
+    for (let i = 0; i < 5; i++) fixture('duct', x, y, -3.6 + i * len, long === 'z' ? 0 : H, { cast: false });
+    world.addStatic(0.32, 0.25, 2.5 * len, x, y, -3.6 + 2 * len);
   }
-  // sun shafts and drifting dust
-  const shaftMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false,
-    vertexShader: 'attribute float aT; varying float vT; varying vec3 vW; void main(){ vT=aT; vec4 w=modelMatrix*vec4(position,1.0); vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }',
-    fragmentShader: 'varying float vT; varying vec3 vW; void main(){ float a=(1.0-vT*0.8)*0.013; gl_FragColor=vec4(vec3(1.0,0.93,0.78)*a,1.0); }' });
-  for (const z of win.zs) {
-    const t = win.y1 / -sunDir.y, pos = [], aT = [], idx = [];
-    const c = [[win.y0, z - win.w / 2], [win.y0, z + win.w / 2], [win.y1, z + win.w / 2], [win.y1, z - win.w / 2]];
-    for (const [y, zz] of c) { pos.push(-hw, y, zz); aT.push(0); const k = y / -sunDir.y; pos.push(-hw + sunDir.x * k, 0.02, zz + sunDir.z * k); aT.push(k / t); }
-    for (let i = 0; i < 4; i++) { const a = i * 2, b = ((i + 1) % 4) * 2; idx.push(a, a + 1, b + 1, a, b + 1, b); }
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('aT', new THREE.Float32BufferAttribute(aT, 1)); g.setIndex(idx);
-    const m = new THREE.Mesh(g, shaftMat); m.renderOrder = 9; m.frustumCulled = false; scene.add(m);
+  { const p = assets.props.pipe, vertical = p.size.y > p.size.x && p.size.y > p.size.z; for (const x of [X0 + 0.22, X0 + 0.5]) fixture('pipe', x, vertical ? 1.0 : 1.0, Z0 + 0.2, 0, vertical ? {} : { rz: H }); }
+  const fan = fixture('fan', 0, 4.27, 0, 0, { cast: false }), blades = fixture('fan_blades', 0, 4.27, 0, 0, { cast: false });
+  if (blades) { blades.matrixAutoUpdate = true; }
+
+  // ---- paint: stencils, lines, hazard stripes -----------------------------------------------------------
+  const sign = (tex, w, h, x, y, z, rot, opacity = 1) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: tex, transparent: true, opacity, roughness: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })); m.position.set(x, y, z); m.rotation.set(...rot); m.receiveShadow = true; m.renderOrder = 1; statics.add(m); return m; };
+  sign(stencil('BAY 03', { color: '#e8e1cc', font: 104 }), 3.0, 0.75, X0 + 0.005, 3.2, 2.0, [0, H, 0], 0.8);
+  sign(stencil('KEEP CLEAR', { color: '#d6a416', font: 78 }), 2.6, 0.65, X1 - 2.0, 0.004, room.door[0], [-H, 0, H], 0.75);
+  sign(stencil('TEST FLOOR · NO HELMET NO ENTRY', { w: 1024, color: '#d9d2bd', font: 54 }), 4.2, 0.52, 1.4, 1.62, Z1 - 0.005, [0, Math.PI, 0], 0.7);
+  const hz = hazardTex(); hz.wrapS = THREE.RepeatWrapping; hz.repeat.set(9, 1);
+  sign(hz, room.door[1] + 0.6, 0.16, X1 - 1.1, 0.004, room.door[0], [-H, 0, H], 0.8);
+  const hz2 = hazardTex(); hz2.wrapS = THREE.RepeatWrapping; hz2.repeat.set(7, 1);
+  sign(hz2, room.dock[1] - room.dock[0], 0.14, (room.dock[0] + room.dock[1]) / 2, room.dock[3] - 0.09, room.dock[2] - 0.004, [0, Math.PI, 0], 0.85);
+  { const line = new THREE.MeshStandardMaterial({ color: 0xc9a21a, roughness: 0.8, transparent: true, opacity: 0.55, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    for (const [x, z, w, d] of [[0, -2.9, 9.2, 0.09], [0, 2.4, 9.2, 0.09], [-4.6, -0.25, 0.09, 5.3], [4.6, -0.25, 0.09, 5.3]]) { const m = addS(new THREE.PlaneGeometry(w, d), line, x, 0.003, z, [-H, 0, 0]); m.receiveShadow = true; m.renderOrder = 1; } }
+
+  // ---- atmosphere: sun shafts through the glazing, drifting dust -----------------------------------------
+  const shafts = [];
+  // each shaft is the window swept along the sun: the shader integrates how much lit air the view ray crosses
+  const shaftGeo = new THREE.BoxGeometry(1, 1, 1);
+  for (const x of win.xs) {
+    const tMax = win.y1 / -sunDir.y;
+    const m = new THREE.Mesh(shaftGeo, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.BackSide, fog: false,
+      uniforms: { uLo: { value: new THREE.Vector3(x - win.w / 2, win.y0, 0) }, uHi: { value: new THREE.Vector3(x + win.w / 2, win.y1, tMax) }, uDir: { value: sunDir }, uZ0: { value: Z0 }, uCol: { value: new THREE.Color(1.0, 0.86, 0.66) }, uT: { value: 0 } },
+      vertexShader: 'varying vec3 vW; void main(){ vec4 w=modelMatrix*vec4(position,1.0); vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }',
+      fragmentShader: `uniform vec3 uLo,uHi,uDir,uCol; uniform float uZ0,uT; varying vec3 vW;
+        vec3 shear(vec3 p,float z0){ float t=(p.z-z0)/uDir.z; return vec3(p.x-t*uDir.x,p.y-t*uDir.y,t); }
+        float hash(vec3 p){ return fract(sin(dot(p,vec3(12.9898,78.233,37.719)))*43758.5453); }
+        float noise(vec3 p){ vec3 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(mix(hash(i),hash(i+vec3(1,0,0)),f.x),mix(hash(i+vec3(0,1,0)),hash(i+vec3(1,1,0)),f.x),f.y),mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x),mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x),f.y),f.z); }
+        void main(){ vec3 ro=cameraPosition, rd=vW-ro; float L=length(rd); rd/=L;
+          vec3 o=shear(ro,uZ0), d=shear(rd,0.0);
+          vec3 a=(uLo-o)/d, b=(uHi-o)/d; vec3 mn=min(a,b), mx=max(a,b);
+          float s0=max(max(mn.x,mn.y),max(mn.z,0.0)), s1=min(min(mx.x,mx.y),min(mx.z,L));
+          float th=max(0.0,s1-s0); if(th<=0.0) discard;
+          vec3 mid=ro+rd*(s0+s1)*0.5; float t=shear(mid,uZ0).z/uHi.z;
+          float n=0.75+0.5*noise(mid*1.7+vec3(uT*0.05,-uT*0.03,uT*0.04));
+          float glow=th*0.085*n*(1.0-0.55*t)*smoothstep(0.0,0.25,mid.y+0.05);
+          gl_FragColor=vec4(uCol*glow,1.0); }` }));
+    // a box around the swept volume, down to the floor
+    const far = x + sunDir.x * tMax;
+    m.scale.set(Math.abs(far - x) + win.w + 0.2, win.y1 + 0.1, sunDir.z * tMax + 0.1);
+    m.position.set((x + far) / 2, win.y1 / 2, Z0 + (sunDir.z * tMax) / 2);
+    m.renderOrder = 9; m.frustumCulled = false; scene.add(m); shafts.push(m);
   }
   const motes = (() => {
-    const n = quality === 'low' ? 150 : 420, pos = new Float32Array(n * 3), seed = new Float32Array(n);
-    for (let i = 0; i < n; i++) { const z = win.zs[i % 3] + (Math.random() - 0.5) * win.w, k = Math.random() * 5.8, y0 = win.y0 + Math.random() * (win.y1 - win.y0); pos[i * 3] = -hw + sunDir.x * k; pos[i * 3 + 1] = Math.max(0.1, y0 + sunDir.y * k); pos[i * 3 + 2] = z + sunDir.z * k; seed[i] = Math.random() * 100; }
+    const n = quality === 'low' ? 160 : 460, pos = new Float32Array(n * 3), seed = new Float32Array(n);
+    for (let i = 0; i < n; i++) { const x = win.xs[i % 3] + (Math.random() - 0.5) * win.w, y0 = win.y0 + Math.random() * (win.y1 - win.y0), k = Math.random() * (y0 / -sunDir.y); pos[i * 3] = x + sunDir.x * k; pos[i * 3 + 1] = Math.max(0.1, y0 + sunDir.y * k); pos[i * 3 + 2] = Z0 + sunDir.z * k; seed[i] = Math.random() * 100; }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
     const m = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { uT: { value: 0 } },
       vertexShader: 'attribute float aSeed; uniform float uT; varying float vA; void main(){ vec3 p=position+vec3(sin(uT*0.21+aSeed),sin(uT*0.17+aSeed*1.7)*0.6,cos(uT*0.19+aSeed*2.3))*0.22; vec4 mv=modelViewMatrix*vec4(p,1.0); gl_Position=projectionMatrix*mv; gl_PointSize=(1.5+fract(aSeed)*2.5)*5.0/max(0.4,-mv.z); vA=0.5+0.5*sin(uT*0.8+aSeed*3.0); }',
-      fragmentShader: 'varying float vA; void main(){ float d=length(gl_PointCoord-0.5)*2.0; gl_FragColor=vec4(vec3(1.0,0.92,0.75)*max(0.0,1.0-d)*vA*0.55,1.0); }' });
+      fragmentShader: 'varying float vA; void main(){ float d=length(gl_PointCoord-0.5)*2.0; gl_FragColor=vec4(vec3(1.0,0.92,0.75)*max(0.0,1.0-d)*vA*0.5,1.0); }' });
     const p = new THREE.Points(g, m); p.frustumCulled = false; p.renderOrder = 9; scene.add(p); return m;
   })();
 
-  // pendant lamps hang from ball joints, so a knock sets the light (and every shadow) swinging
-  M.lamp.three.side = THREE.DoubleSide; M.lamp.density = 320;
-  const lampDefs = [{ x: -1.2, z: 0.4, shadow: true }, { x: 3.6, z: -1.8, shadow: false }], lamps = [];
-  for (const d of lampDefs) {
-    const spot = new THREE.SpotLight(0xffd7a0, 95, 11, 1.02, 0.55, 1.5); spot.castShadow = d.shadow && quality !== 'low'; spot.shadow.mapSize.set(1024, 1024); spot.shadow.bias = -0.0006; spot.shadow.camera.near = 0.25; spot.shadow.camera.far = 9; spot.shadow.radius = 4;
+  // ---- pendant lamps on ball joints: a knock sets the light (and its shadows) swinging -------------------
+  const ANCHOR_Y = 4.27, lamps = L.pendants.map((p, i) => {
+    const spot = new THREE.SpotLight(new THREE.Color(...L.pendant_color), cd(L.pendant_power), 12, 1.15, 0.6, 2);
+    spot.castShadow = i === 0 && quality !== 'low'; spot.shadow.mapSize.set(1024, 1024); spot.shadow.bias = -0.0006; spot.shadow.camera.near = 0.3; spot.shadow.camera.far = 9; spot.shadow.radius = 4;
     scene.add(spot, spot.target);
-    const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 1, 6), mat.trim); cord.castShadow = false; scene.add(cord);
-    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.07, 14, 10), new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 3.1, 1.9) })); scene.add(bulb);
-    lamps.push({ ...d, spot, cord, bulb, e: null, flicker: 0 });
-  }
-  const LAMP_Y = 2.72, tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3(), UPV = new THREE.Vector3(0, 1, 0);
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.055, 12, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(...L.pendant_color).multiplyScalar(6) })); scene.add(bulb);
+    return { x: p[0], z: p[2], spot, bulb, e: null, flicker: 0 };
+  });
+  const tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3();
 
-  const R = world.R;
-  function populate() {
-    const put = (rec, x, z, y = 0, ry = 0, o = {}) => world.spawn(rec.parts, { pos: new THREE.Vector3(x, y + rec.half + 0.002, z), quat: new THREE.Quaternion().setFromAxisAngle(UPV, ry), collider: rec.collider, counted: o.counted ?? true, keep: true, kind: o.kind, explosive: o.explosive });
-    const r = (a) => (Math.random() * 2 - 1) * a;
-    // racks on the back wall, loaded
-    for (const rx of [-4.4, -2.25]) {
-      put(P.rack(), rx, -hd + 0.42, 0, 0, { kind: 'rack' });
-      const L = [0.12, 0.78, 1.44, 2.06].map((y) => y + 0.026), z = -hd + 0.42;
-      put(P.carton(0.5, 0.34, 0.36), rx - 0.6, z, L[0], r(0.1)); put(P.paintCan(M), rx + 0.05, z + 0.05, L[0]); put(P.paintCan(M), rx + 0.28, z - 0.04, L[0]); put(P.crate(0.42, 0.42), rx + 0.68, z, L[0], r(0.1));
-      for (let i = 0; i < 5; i++) put(P.bottle(M, i % 2 ? 'amber' : 'bottle'), rx - 0.8 + i * 0.17, z + r(0.08), L[1]);
-      put(P.jug(M), rx + 0.3, z, L[1]); put(P.jug(M), rx + 0.66, z + 0.05, L[1]);
-      put(P.crate(0.42, 0.42), rx - 0.6, z, L[2], r(0.1)); for (let i = 0; i < 4; i++) put(P.bottle(M, i % 2 ? 'bottle' : 'amber'), rx - 0.05 + i * 0.16, z + r(0.1), L[2]); put(P.paintCan(M), rx + 0.75, z, L[2]);
-      put(P.carton(0.42, 0.3, 0.34), rx - 0.5, z, L[3], r(0.15)); put(P.jug(M), rx + 0.2, z, L[3]); put(P.carton(0.36, 0.26, 0.3), rx + 0.65, z, L[3], r(0.2));
+  // ---- layout -----------------------------------------------------------------------------------------
+  const R = world.R, P = assets.props;
+  const COUNT = new Set(['wood', 'ceramic', 'glass', 'solid', 'card', 'frame']);
+  const rr = (a) => (Math.random() * 2 - 1) * a;
+  const put = (key, x, z, y = 0, ry = 0, o = {}) => {
+    const def = P[key]; if (!def) { console.warn('no prop', key); return null; }
+    const q = new THREE.Quaternion().setFromAxisAngle(UPV, ry); if (o.tilt) q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(...(o.axis || [1, 0, 0])), o.tilt));
+    return world.spawn(def, { pos: new THREE.Vector3(x, y + 0.003, z), quat: q, counted: o.counted ?? (COUNT.has(def.cls) || !!def.tune.explosive || isFinite(def.tune.tough)), keep: true });
+  };
+  const top = (key) => P[key].size.y + P[key].min.y;
+  // Free resting places inside a shelving unit, found from its real triangles: at a footprint, every vertical
+  // gap tall enough for the item, resting on whatever surface is below it.
+  function gaps(def, lx, lz, r) {
+    const pos = def.attr.pos.array, idx = def.idx, ys = [];
+    const pts = [[lx, lz], [lx - r, lz - r], [lx + r, lz - r], [lx - r, lz + r], [lx + r, lz + r]];
+    for (let i = 0; i < idx.length; i += 3) {
+      const a = idx[i] * 3, b = idx[i + 1] * 3, c = idx[i + 2] * 3;
+      const ax = pos[a], az = pos[a + 2], bx = pos[b], bz = pos[b + 2], cx = pos[c], cz = pos[c + 2];
+      const den = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz); if (Math.abs(den) < 1e-10) continue;
+      for (const [x, z] of pts) {
+        if (x < Math.min(ax, bx, cx) || x > Math.max(ax, bx, cx) || z < Math.min(az, bz, cz) || z > Math.max(az, bz, cz)) continue;
+        const u = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / den, v = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / den;
+        if (u >= 0 && v >= 0 && u + v <= 1) ys.push(u * pos[a + 1] + v * pos[b + 1] + (1 - u - v) * pos[c + 1]);
+      }
     }
-    // crate stacks on the left
-    for (const [x, z, y, s, ry] of [[-5.9, -1.9, 0, 0.8, 0.02], [-5.05, -1.95, 0, 0.8, -0.04], [-5.95, -1.05, 0, 0.8, 0.03], [-5.5, -1.92, 0.804, 0.8, 0.12], [-5.92, -1.08, 0.804, 0.6, 0.3], [-5.5, -1.9, 1.608, 0.55, 0.5], [-4.3, -0.6, 0, 0.8, 0.5], [-5.0, 0.4, 0, 0.6, 0.2]]) put(P.crate(s), x, z, y, ry, { kind: 'crate' });
-    // a tower to knock over, right in front of the spawn
-    for (let i = 0; i < 4; i++) put(P.crate(0.5), -1.3 + r(0.015), 1.0 + r(0.015), i * 0.503, i * 0.35, { kind: 'crate' });
-    put(P.crate(0.55), 1.3, 2.3, 0, 0.4, { kind: 'crate' }); put(P.crate(0.5), -2.1, 1.6, 0, 0.9, { kind: 'crate' });
-    // work table with clutter and two chairs
-    const tb = { x: 2.3, z: 0.3 };
-    put(P.table(), tb.x, tb.z, 0, 0.25, { kind: 'table' });
-    for (const [dx, dz, rec] of [[-0.5, 0.1, P.bottle(M)], [-0.3, -0.12, P.bottle(M, 'amber')], [0.0, 0.1, P.jug(M)], [0.35, -0.05, P.paintCan(M)], [0.6, 0.15, P.bottle(M, 'amber')], [-0.65, -0.15, P.bottle(M)]]) put(rec, tb.x + dx * Math.cos(0.25) + dz * Math.sin(0.25), tb.z - dx * Math.sin(0.25) + dz * Math.cos(0.25), 0.784);
-    put(P.chair(), 1.9, 1.15, 0, Math.PI + 0.3, { kind: 'chair' }); put(P.chair(), 3.3, -0.5, 0, -1.2, { kind: 'chair' });
-    // barrels and drums on the right
-    for (const [x, z] of [[6.2, -2.3], [5.5, -1.75], [6.25, -1.45]]) put(P.barrel(), x, z, 0, r(3), { kind: 'barrel' });
-    put(P.pallet(), 5.9, 1.3, 0, H + 0.05, { kind: 'pallet' }); put(P.barrel(), 5.95, 0.95, 0.142, r(3), { kind: 'barrel' }); put(P.barrel(), 5.9, 1.68, 0.142, r(3), { kind: 'barrel' });
-    const boom = () => ({ hp: 55, radius: 4.2, J: 430 });
-    put(P.drum(M), 4.7, -2.6, 0, r(3), { kind: 'drum', explosive: boom() }); put(P.drum(M), 6.2, 0.1, 0, r(3), { kind: 'drum', explosive: boom() }); put(P.drum(M), -3.3, -2.9, 0, r(3), { kind: 'drum', explosive: boom() });
-    put(P.drum(M, 'blueDrum'), 6.2, 3.1, 0, r(3), { counted: false }); put(P.drum(M, 'blueDrum'), 5.45, 3.5, 0, r(3), { counted: false });
-    // masonry and glass at the back right; planks bridged over block piers
-    for (let l = 0; l < 4; l++) for (let i = 0; i < 3; i++) put(P.cinder(), l % 2 ? 6.3 : 5.9 + i * 0.4 - 0.2, l % 2 ? -4.9 + i * 0.4 : -4.5, l * 0.192, l % 2 ? H : 0, { kind: 'block' });
-    for (const sx of [-0.8, 0.8]) for (let l = 0; l < 2; l++) put(P.cinder(), 0.4 + sx, -2.4, l * 0.192, H, { kind: 'block' });
-    for (let i = 0; i < 3; i++) put(P.plank(2.2), 0.4, -2.4 + r(0.02), 0.386 + i * 0.032, r(0.03), { kind: 'plank' });
-    put(P.glassStand(), 2.6, -3.6, 0, 0.2, { kind: 'glass' }); put(P.glassStand(), 3.9, -4.3, 0, -0.35, { kind: 'glass' });
-    // pallets and cartons by the door
-    for (let i = 0; i < 5; i++) put(P.pallet(), -5.6 + r(0.03), 3.8 + r(0.03), i * 0.142, r(0.06), { kind: 'pallet' });
-    for (const [x, z, y, s] of [[-4.2, 4.6, 0, 0.5], [-3.6, 4.7, 0, 0.42], [-4.1, 4.62, 0.36, 0.4], [-2.9, 4.5, 0, 0.36]]) put(P.carton(s, s * 0.72, s * 0.8), x, z, y, r(0.4));
+    ys.sort((p, q) => p - q); ys.push(def.box.max.y + 0.6);
+    const out = [];
+    for (let i = 0; i + 1 < ys.length; i++) if (ys[i + 1] - ys[i] > 0.14) {
+      let y = ys[i];          // colliders are convex hulls of the parts: rest on top of any part that covers this spot
+      for (let again = true; again;) { again = false; for (const p of def.parts) if (lx + r > p.box.min.x && lx - r < p.box.max.x && lz + r > p.box.min.z && lz - r < p.box.max.z && p.box.min.y < y + 0.02 && p.box.max.y > y + 0.001) { y = p.box.max.y; again = true; } }
+      if (ys[i + 1] - y < 0.14) continue;
+      out.push([y, ys[i + 1] - y]);
+    }
+    return out;
+  }
+  const small = ['vase_a', 'bottle_a', 'jug', 'vase_b', 'can', 'bottle_b', 'pot', 'oiltin', 'bottle_c', 'ammo'];
+  function stock(key, x, z, ry, items) {
+    put(key, x, z, 0, ry);
+    const def = P[key], c = Math.cos(ry), s = Math.sin(ry), w = def.size.x, n = Math.max(2, Math.floor((w - 0.16) / 0.25)), lz = def.box.getCenter(tmp).z; let k = 0;
+    for (let i = 0; i < n; i++) {
+      const lx = def.box.min.x + 0.08 + (i + 0.5) * (w - 0.16) / n;
+      for (const [y, room] of gaps(def, lx, lz, 0.09)) {
+        if (y < 0.05 || y > 2.2) continue;
+        for (let tries = 0; tries < items.length; tries++) {
+          const item = items[(k + tries) % items.length], d = P[item];
+          if (d.size.y + 0.04 > room || Math.max(d.size.x, d.size.z) > Math.min(0.26, def.size.z * 0.9)) continue;
+          put(item, x + lx * c + lz * s, z - lx * s + lz * c, y + 0.006, rr(3)); k++; break;
+        }
+      }
+    }
+  }
+
+  // put things on a piece of furniture, at the height of whatever surface is really under each one
+  function onTop(key, x, z, ry, list, o = {}) {
+    put(key, x, z, 0, ry, o);
+    const def = P[key], c = Math.cos(ry), s = Math.sin(ry);
+    for (const [lx, lz, item] of list) {
+      const g = gaps(def, lx, lz, 0.05), y = g.length ? g[g.length - 1][0] : def.box.max.y;
+      put(item, x + lx * c + lz * s, z - lx * s + lz * c, y + 0.006, rr(3));
+    }
+  }
+
+  function populate() {
+    // shelving under the windows, loaded with breakables
+    stock('rack', -5.7, Z0 + 0.62, 0, small);
+    stock('rack', -4.55, Z0 + 0.62, 0, [...small].reverse());
+    stock('shelves_wide', 0.0, Z0 + 0.72, 0, ['carton', 'pcrate_a', 'toolbox', 'pot', 'pcrate_b', 'oiltin', 'vase_b', 'can', 'bucket', 'jug']);
+    stock('shelves', 5.3, Z0 + 0.6, 0, ['bottle_a', 'vase_a', 'bottle_b', 'jug', 'bottle_c', 'can']);
+    stock('shelves', 6.05, Z0 + 0.6, 0, ['vase_a', 'bottle_c', 'jug', 'bottle_a', 'pot']);
+    stock('bookshelf', X0 + 0.5, -2.6, H, ['vase_b', 'bottle_b', 'oiltin', 'vase_a', 'can', 'pot', 'bottle_a']);
+    // crate yard, left of centre
+    const cA = P.crate_a.size, cB = P.crate_b.size, cM = P.crate_mil.size;
+    put('crate_mil', -3.0, -2.6, 0, 0.06); put('crate_mil', -3.05, -2.0, 0, -0.03); put('crate_mil', -3.0, -2.3, cM.y, 0.12);
+    put('crate_a', -4.4, -2.2, 0, H + 0.05); put('crate_a', -4.4, -2.75, 0, H - 0.04); put('crate_a', -4.4, -2.5, cA.y, H + 0.2);
+    put('crate_b', -4.45, -2.5, cA.y * 2, 0.4); put('crate_b', -1.9, -3.2, 0, 0.5); put('crate_b', -1.95, -3.15, cB.y, 0.9); put('crate_b', -3.0, -2.3, cM.y * 2, -0.3);
+    // a tower right in front of the spawn
+    for (let i = 0; i < 4; i++) put('crate_b', -1.25 + rr(0.012), 0.7 + rr(0.012), i * cB.y, i * 0.42);
+    put('crate_a', 1.35, 1.2, 0, 0.5); put('bucket', 0.9, 0.55, 0, 1);
+    // barrels along the west wall
+    const wb = P.wine_barrel.size;
+    for (const [x, z] of [[-6.3, 0.1], [-5.5, 0.35], [-6.25, 0.95]]) put('wine_barrel', x, z, 0, rr(3));
+    put('wine_barrel', -5.85, 0.5, wb.y, rr(3)); put('bucket', -5.2, 1.3, 0, 2);
+    // the table in the middle, set with things that shatter
+    onTop('table', 1.7, -1.3, 0.22, [[-0.38, 0.1, 'vase_a'], [-0.18, -0.14, 'bottle_a'], [0.02, 0.12, 'jug'], [0.2, -0.1, 'vase_b'], [0.38, 0.14, 'bottle_c'], [-0.42, -0.2, 'bottle_b'], [0.42, -0.2, 'pot']]);
+    put('chair', 1.5, -0.45, 0, Math.PI + 0.3); put('chair', 2.6, -1.9, 0, -1.3); put('stool', 0.75, -1.7, 0, 0.4);
+    // break corner by the south wall
+    onTop('ptable', 0.9, 4.3, 0.03, [[-0.8, 0.1, 'bottle_b'], [-0.5, -0.2, 'jug'], [0.0, 0.15, 'vase_c'], [0.45, -0.1, 'bottle_a'], [0.85, 0.2, 'can'], [0.2, -0.3, 'ammo']]);
+    put('bench', 0.9, 3.35, 0, 0.02); put('pstool', -0.75, 4.35, 0, 0.5); put('chair', 2.55, 4.4, 0, -H); put('schoolchair', -1.9, 3.3, 0, 2.4, { counted: false });
+    // explosives, placed where a chain reaction is worth it
+    put('drum_red', -2.3, -1.3, 0, rr(3)); put('drum_red', 3.9, -3.5, 0, rr(3)); put('drum_red', 5.9, 2.2, 0, rr(3));
+    put('propane', 3.25, -3.9, 0, rr(3)); put('propane', -5.0, -0.5, 0, rr(3)); put('lpg', 4.4, 1.5, 0, rr(3));
+    // drums and tyres by the loading door
+    put('drum_blue', 6.2, -3.5, 0, rr(3), { counted: false }); put('drum_blue', 5.5, -3.75, 0, rr(3), { counted: false }); put('drum_rust', 6.25, 0.95, 0, rr(3)); put('drum_rust', 5.6, 1.25, 0, rr(3));
+    const ty = P.tyre.size.y; for (let i = 0; i < 4; i++) put('tyre', 3.1 + rr(0.02), 2.15 + rr(0.02), i * ty, rr(3), { counted: false });
+    put('barrier', 2.9, 0.55, 0, 0.12); put('barrier', -0.6, -3.9, 0, -0.1); put('wetsign', 0.2, -0.3, 0, 0.6, { counted: false });
+    // workshop corner (south-east)
+    onTop('mdesk', 5.3, 4.55, Math.PI, [[-0.7, 0, 'toolbox'], [-0.2, 0.1, 'oiltin'], [0.1, -0.1, 'spray'], [0.4, 0.1, 'can'], [0.7, 0, 'bottle_b']]);
+    put('mstool', 5.2, 3.7, 0, 0, { counted: false }); onTop('toolcart', 3.55, 4.7, 0.05, [[-0.3, 0, 'oiltin'], [0.05, 0, 'ammo'], [0.3, 0, 'can']], { counted: false });
+    put('handtruck', 6.45, 3.3, 0, -H, { counted: false }); put('extinguisher', 6.6, 1.6, 0, -H, { counted: false }); put('extinguisher', X0 + 0.35, 2.4, 0, H, { counted: false });
+    put('ladder', -2.6, Z1 - 0.42, 0, Math.PI, { tilt: -0.12, counted: false }); put('sledge', 2.2, Z1 - 0.2, 0, 0, { tilt: -0.14, counted: false });
+    onTop('desk', 2.15, Z0 + 0.5, 0, [[-0.3, 0, 'vase_b'], [0.3, 0, 'pot']]);
+    // the dock: stacked stock
+    const [dx0, dx1, dz0, dh] = room.dock;
+    for (let i = 0; i < 3; i++) put('cement', dx0 + 0.5, Z1 - 0.42, dh + i * P.cement.size.y, H + rr(0.06));
+    for (let i = 0; i < 2; i++) put('cement', dx0 + 1.3, Z1 - 0.42, dh + i * P.cement.size.y, H + rr(0.06));
+    put('crate_a', dx0 + 2.35, Z1 - 0.42, dh, H); put('crate_b', dx0 + 2.35, Z1 - 0.42, dh + cA.y, 0.2); put('crate_b', dx0 + 1.9, dz0 + 1.1, dh, 0.1);
+    put('jerrycan', dx0 + 1.25, dz0 + 0.4, dh, 0.4); put('jerrycan', dx0 + 1.7, dz0 + 0.45, dh, 1.2);
+    for (let i = 0; i < 3; i++) put('pcrate_b', dx1 - 0.42, Z1 - 0.4, dh + i * P.pcrate_b.size.y, rr(0.05));
+    for (let i = 0; i < 3; i++) put('pcrate_a', dx1 - 0.42, Z1 - 0.95, dh + i * P.pcrate_a.size.y, rr(0.05));
+    for (const [x, z, y] of [[dx0 + 0.42, dz0 + 1.25, 0], [dx0 + 0.95, dz0 + 1.3, 0], [dx0 + 0.6, dz0 + 1.27, 1]]) put('carton', x, z, dh + y * P.carton.size.y, rr(0.2));
+    // loose stock on the floor in front of the dock
+    put('carton', -2.6, 2.5, 0, 0.3); put('carton', -2.7, 2.55, P.carton.size.y, 0.7); put('pcrate_a', -2.0, 2.9, 0, 0.2); put('tyre', -3.0, 1.2, 0, 0, { counted: false });
     // lamps
     for (const l of lamps) {
-      const rec = P.lampShade(M); l.e = world.spawn(rec.parts, { pos: new THREE.Vector3(l.x, LAMP_Y, l.z), keep: true, kind: 'lamp' });
-      l.e.body.setLinearDamping(0.12); l.e.body.setAngularDamping(0.6);
-      world.world.createImpulseJoint(R.JointData.spherical({ x: l.x, y: ROOM.h - 0.02, z: l.z }, { x: 0, y: ROOM.h - 0.02 - LAMP_Y, z: 0 }), world.fixed, l.e.body, true);
+      l.e = world.spawn('pendant', { pos: new THREE.Vector3(l.x, ANCHOR_Y, l.z), keep: true, kind: 'lamp' });
+      l.e.body.setLinearDamping(0.1); l.e.body.setAngularDamping(0.5);
+      world.world.createImpulseJoint(R.JointData.spherical({ x: l.x, y: ANCHOR_Y, z: l.z }, { x: 0, y: 0, z: 0 }), world.fixed, l.e.body, true);
     }
   }
 
+  const lampLen = P.pendant.size.y;
   function update(dt, time) {
-    motes.uniforms.uT.value = time;
+    motes.uniforms.uT.value = time; for (const m of shafts) m.material.uniforms.uT.value = time;
+    if (blades) blades.rotation.y = time * 1.6;
     for (const l of lamps) {
       if (!l.e || l.e.dead) continue;
-      const o = l.e.obj; tmp.set(0, -0.02, 0).applyQuaternion(o.quaternion).add(o.position);
+      const o = l.e.obj; tmp.set(0, -lampLen + 0.14, 0).applyQuaternion(o.quaternion).add(o.position);
       l.bulb.position.copy(tmp); l.spot.position.copy(tmp);
       tmp2.set(0, -1, 0).applyQuaternion(o.quaternion); l.spot.target.position.copy(tmp).add(tmp2);
-      tmp2.set(l.x, ROOM.h, l.z); const top = tmp.set(0, 0.16, 0).applyQuaternion(o.quaternion).add(o.position), len = top.distanceTo(tmp2);
-      l.cord.position.copy(top).add(tmp2).multiplyScalar(0.5); l.cord.scale.set(1, len, 1); l.cord.quaternion.setFromUnitVectors(UPV, tmp2.sub(top).normalize());
       const v = l.e.body.linvel(), sp = Math.hypot(v.x, v.y, v.z);
-      if (sp > 1.2) l.flicker = 0.5; l.flicker = Math.max(0, l.flicker - dt);
-      l.spot.intensity = 95 * (l.flicker > 0 && Math.sin(time * 70) > 0.2 ? 0.35 : 1);
+      if (sp > 1.4) l.flicker = 0.5; l.flicker = Math.max(0, l.flicker - dt);
+      l.spot.intensity = cd(L.pendant_power) * (l.flicker > 0 && Math.sin(time * 70) > 0.2 ? 0.35 : 1);
     }
   }
-  return { populate, update, sun, lamps, spawn: new THREE.Vector3(0.2, 0, 2.3) };
+  return { populate, update, sun, lamps, spawn: new THREE.Vector3(0.2, 0, 1.9), room };
 }

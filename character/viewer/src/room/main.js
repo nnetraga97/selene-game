@@ -8,10 +8,10 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { loadModel } from '../model.js';
 import { toonify } from '../toon.js';
-import { makeMaterials } from './materials.js';
+import { Assets } from './assets.js';
 import { World } from './world.js';
 import { Fx } from './fx.js';
-import { buildLevel, ROOM } from './level.js';
+import { buildLevel } from './level.js';
 import { Player } from './player.js';
 import { Input } from './input.js';
 
@@ -32,13 +32,16 @@ const scene = new THREE.Scene(); scene.background = new THREE.Color(0x14181b); s
 const camera = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, 0.08, 60);
 
 say('Loading physics…'); await RAPIER.init();
-say('Mixing materials…'); await nextFrame();
-const mats = makeMaterials(quality);
+say('Unpacking the room…');
+const assets = new Assets(renderer, quality);
+await assets.load();
 const fx = new Fx(scene);
-const world = new World(RAPIER, scene, mats.M, fx, { maxDebris: quality === 'low' ? 170 : 400 });
+const world = new World(RAPIER, scene, assets, fx, { maxDebris: quality === 'low' ? 170 : 400 });
 say('Building the room…'); await nextFrame();
-const level = buildLevel(scene, world, mats, fx, quality);
+const level = buildLevel(scene, world, assets, fx, quality);
 level.populate();
+assets.onProgress = (d, t) => say(`Loading textures… ${Math.round(100 * d / t)}%`);
+await assets.ready();
 // reflections come from the room itself
 {
   const rt = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType }), cc = new THREE.CubeCamera(0.1, 40, rt); cc.position.set(0, 2.3, 0.5);

@@ -1,6 +1,6 @@
 // Effects: pooled particles, floor decals, shock rings, light flashes, camera shake and synthesised impact sounds.
 import * as THREE from 'three';
-import { decalTextures } from './materials.js';
+import { decalTextures } from './decals.js';
 
 const rnd = (a = 1) => (Math.random() * 2 - 1) * a;
 
@@ -84,6 +84,7 @@ class Audio {
   blast() { if (!this.ctx || this.muted) return; this.tone(240, 0.5, 0.5, 'sawtooth', 0.25); this.burst(900, 0.9, 0.4, 0.5, 'bandpass', 0, 0.3); this.tone(1400, 0.25, 0.15, 'square', 0.3); }
   charge() { if (!this.ctx || this.muted) return; this.tone(180, 0.45, 0.16, 'sawtooth', 3.4); }
   boom(pos) { if (!this.ctx || this.muted) return; const v = this.vol(pos, 1.3); this.tone(55, 1.3, v, 'sine', 0.45); this.burst(110, 0.5, 1.4, v, 'lowpass'); this.burst(700, 0.6, 0.6, v * 0.5, 'bandpass', 0, 0.3); this.burst(3000, 0.7, 0.2, v * 0.3, 'highpass'); }
+  hiss() { if (!this.ctx || this.muted) return; this.burst(5200, 0.6, 0.3, 0.12, 'highpass'); }
   step(k = 1) { if (!this.ctx || this.muted) return; this.burst(180 + Math.random() * 60, 0.9, 0.07, 0.1 * k, 'lowpass'); }
 }
 
@@ -132,6 +133,10 @@ export class Fx {
     m.position.set(p.x, 0.004, p.z); m.scale.set(size, size, 1); m.rotation.z = Math.random() * 6.3; m.visible = true;
   }
 
+  jet(p, dir) {
+    for (let i = 0; i < 3; i++) this.dustP.emit(p, { x: dir.x * 7 + rnd(1.2), y: dir.y * 7 + rnd(1.2), z: dir.z * 7 + rnd(1.2) }, [0.9, 0.92, 0.95], 0.22, 0.12 + Math.random() * 0.1, 1.1 + Math.random() * 0.8, -0.2, 2.6, 0.9);
+    if (Math.random() < 0.3) this.audio.hiss();
+  }
   breakFx(p, dir, mat, k, parts) {
     const n = Math.min(26, 5 + parts * 2);
     this.chips(p, dir, mat.dust, Math.round(n * (0.5 + k)), 3 + 4 * k);
