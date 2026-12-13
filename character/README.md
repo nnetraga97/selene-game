@@ -28,24 +28,22 @@ Useful query parameters for checking work: `?view=hero|front|back|left|right|pos
 
 Bones driven at runtime rather than by keyframes: `ear.L/R`, `ruff.L/R`, `hemB.L/C/R`, `hemF.L/R`, `collar.L/R`, `canisters`, `charm`, `strap`, the `cable00`–`cable13` chain (pinned to `cable_anchor` on the gauntlet) and the `wire00`–`wire05` chain (pinned to `wire_anchor` on the head). `armfix.L/R` are helper bones that follow each upper arm at half rotation so the jacket shoulders keep their volume; they are baked into the clips. Keyframed face bones: `jaw`, `lid.L/R` (blink, squint), `eye.L/R` (gaze), `brow.L/R` (glare) and `snarl.L/R` (upper lip). Any engine's spring-bone system can take these over.
 
-## Destruction test room (playable)
+## The Net Loft (playable starting room)
 
-`viewer/room.html` is a third-person sandbox built around the same GLB: an industrial loading bay full of scanned props that break apart physically.
+`viewer/room.html` is a short third-person scene built around the same GLB: a fisher's boathouse on stilts at sunset. Three tide shells are hidden inside things that break; find them and the bar lifts off the sea doors, which swing open onto a jetty.
 
-```sh
+```
 cd viewer && npm install && npm run dev     # http://127.0.0.1:5173/room.html
 ```
 
-Controls: WASD move, Shift sprint, Space jump, mouse look, LMB/J swing (again for the backhand), RMB/K ground slam (in the air: plunge), Q gauntlet blast, E grab/throw, R reset, H hide help. Touch and gamepad work too. `?q=low|high` forces a quality tier.
+WASD move, Shift run, Space jump, LMB swing, RMB slam, Q blast, E lift/throw, R start over, P free camera, H controls. Touch and gamepad work too.
 
-How it is put together:
-
-- **Assets** (`room-assets/`, output in `out/room/`): props and surface materials are CC0 photo-scans from Poly Haven. `fetch.py` / `fetch_tex.py` download them, `catalog.py` lists what each prop is and how it should break.
-- **Fracture** (`room-assets/build_props.py`): done offline in Blender. Each scan is welded, split into its structural parts (planks, staves, legs, shelves; Voronoi cells for solid things), and each part is cut into shards with capped interior faces that get an inside material (raw wood, concrete, fired clay). The game receives ready-made pieces with hulls, volumes and adjacency.
-- **Room** (`room-assets/room.py`): the shell (brick walls, trusses, windows, dock, piers) is modelled in script and its indirect and sky light is baked to a lightmap with Cycles. Sun, lamps and all dynamic objects are lit in real time on top.
-- **Runtime destruction** (`viewer/src/room/world.js`): an intact prop draws the whole scan. Damage frees the parts near the hit, shatters the ones that took the brunt into their shards, and regroups what is still connected into smaller rigid bodies. Sheet metal dents instead of breaking, red drums and gas bottles explode and chain, the extinguisher takes off, cement bags burst. Impacts between objects do damage too.
-- **Character** (`viewer/src/room/player.js`): capsule controller with coyote time, jump buffering and variable jump height. Clips are split into legs / body / gauntlet arm so he keeps running under a swing and holds the gauntlet out while carrying. Hits are traced from the animated bat bone.
-- **Look**: baked GI + real-time sun with shadows, volumetric light shafts, swinging pendant lamps on ball joints, room-captured reflections, GTAO, bloom. The character keeps its cel shading.
+- **Room** (`room-assets/room.py`): the whole building (timber frame, thatch, board walls, sleeping platform, shelves, rowboat on trestles, jetty and beacon arch) is modelled in script with hand-painted flat textures, and its sky and bounce light is baked to a lightmap with Cycles.
+- **Level** (`viewer/src/room/level.js`): sky and sea shaders, the low sun with light shafts, hanging lanterns on ball joints, nets, floats and other dressing, and the layout of everything breakable.
+- **Objective** (`viewer/src/room/objective.js`): the shell hunt, the one-at-a-time control prompts, the door sequence and the ending.
+- **Props** (`room-assets/`, output in `out/room/`): CC0 photo-scans from Poly Haven, pre-fractured offline in Blender (`build_props.py`) into parts and shards with capped interior faces. At runtime (`viewer/src/room/world.js`) damage frees the parts near a hit and regroups what is still connected.
+- **Character** (`viewer/src/room/player.js`): capsule controller with coyote time, jump buffering and variable jump height; clips are split into legs / body / gauntlet arm. Hits are traced from the animated bat bone.
+- **Look**: baked GI + real-time sun shadows, ACES tone mapping with one colour grade over everything, room-captured reflections, GTAO, bloom. The character keeps its cel shading.
 
 Rebuilding the room assets needs Blender's Python module (`bpy`) and network access to Poly Haven:
 

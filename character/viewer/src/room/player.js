@@ -43,16 +43,16 @@ class Layers {
 }
 
 export class Player {
-  constructor(gltf, world, fx, spawn) {
-    this.root = gltf.scene; this.world = world; this.fx = fx; this.spawn = spawn.clone();
+  constructor(gltf, world, fx, spawn, spawnYaw = Math.PI) {
+    this.root = gltf.scene; this.world = world; this.fx = fx; this.spawn = spawn.clone(); this.spawnYaw = spawnYaw;
     const R = world.R;
     this.radius = 0.27; this.half = 0.56; this.cy = this.radius + this.half + 0.03;
-    this.body = world.world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased().setTranslation(spawn.x, this.cy, spawn.z));
+    this.body = world.world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased().setTranslation(spawn.x, spawn.y + this.cy, spawn.z));
     this.collider = world.world.createCollider(R.ColliderDesc.capsule(this.half, this.radius).setCollisionGroups(GROUPS.player).setFriction(0), this.body);
     const c = this.ctrl = world.world.createCharacterController(0.025);
     c.enableAutostep(0.34, 0.18, false); c.enableSnapToGround(0.22); c.setApplyImpulsesToDynamicBodies(true); c.setCharacterMass(75); c.setMaxSlopeClimbAngle(0.9); c.setMinSlopeSlideAngle(0.7);
-    this.pos = new THREE.Vector3(spawn.x, this.cy, spawn.z); this.p0 = this.pos.clone(); this.vel = new THREE.Vector3(); this.grounded = true; this.airT = 0; this.coyote = 0; this.jumpBuf = 0; this.jumped = false; this.peakY = this.pos.y;
-    this.yaw = Math.PI; this.wish = new THREE.Vector3(); this.speed = 0;
+    this.pos = new THREE.Vector3(spawn.x, spawn.y + this.cy, spawn.z); this.p0 = this.pos.clone(); this.vel = new THREE.Vector3(); this.grounded = true; this.airT = 0; this.coyote = 0; this.jumpBuf = 0; this.jumped = false; this.peakY = this.pos.y;
+    this.yaw = spawnYaw; this.wish = new THREE.Vector3(); this.speed = 0;
     this.bones = {}; this.root.traverse((o) => { if (o.isBone) this.bones[o.name] = o; });
     this.bat = this.bones.bat; this.hand = this.bones.handL;
     this.mixer = new THREE.AnimationMixer(this.root); this.layers = new Layers(this.mixer, gltf.animations);
@@ -67,7 +67,7 @@ export class Player {
   }
 
   reset() {
-    this.pos.set(this.spawn.x, this.cy, this.spawn.z); this.p0.copy(this.pos); this.vel.set(0, 0, 0); this.body.setTranslation(this.pos, true); this.yaw = Math.PI;
+    this.pos.set(this.spawn.x, this.spawn.y + this.cy, this.spawn.z); this.p0.copy(this.pos); this.vel.set(0, 0, 0); this.body.setTranslation(this.pos, true); this.yaw = this.spawnYaw;
     this.held = null; this.target = null; this.rope = null; this.endAttack(true); this.springs.reset(); this.haveTip = false; this.airW = 0; this.landT = 9; this.grounded = true;
   }
 
@@ -80,8 +80,7 @@ export class Player {
     this.hitSet.clear(); this.slammed = false; this.fired = false; this.queued = null; this.landed = false; this.swished = false;
     this.plunge = type === 'smash' && !this.grounded; this.plungeK = this.plunge ? 1 : 0;
     if (this.plunge) { this.atkT = 0.5; this.vel.y = Math.min(this.vel.y, 1.5); this.vel.x *= 0.4; this.vel.z *= 0.4; }
-    if (type === 'blast') this.fx.audio.charge();
-  }
+      }
   endAttack(now = false) { this.state = 'move'; this.plunge = false; if (now) { this.atk = null; this.prev = null; this.atkW = 0; } }
 
   // turn an attack toward the nearest thing worth hitting that is roughly where the camera points
@@ -118,7 +117,7 @@ export class Player {
     if (input.take('jump')) { this.jumpBuf = 0.13; this.jumpKey = input.keys.has('Space'); }
     this.jumpBuf -= dt;
     const rooted = this.state === 'attack' && this.atk.rooted;
-    if (this.jumpBuf > 0 && this.coyote > 0 && !rooted) { this.vel.y = this.over ? 7.4 : 6.4; this.grounded = false; this.coyote = 0; this.jumpBuf = 0; this.jumped = true; this.jumpT = 0; this.airT = Math.max(this.airT, 0.01); this.fx.audio.step(1.5); this.fx.dust(a3.set(this.pos.x, this.pos.y - this.cy + 0.05, this.pos.z), 3, [0.6, 0.57, 0.52], 0.2, 0.2, 0.3); }
+    if (this.jumpBuf > 0 && this.coyote > 0 && !rooted) { this.vel.y = this.over ? 7.4 : 6.4; this.grounded = false; this.coyote = 0; this.jumpBuf = 0; this.jumped = true; this.jumpT = 0; this.airT = Math.max(this.airT, 0.01); this.fx.dust(a3.set(this.pos.x, this.pos.y - this.cy + 0.05, this.pos.z), 3, [0.6, 0.57, 0.52], 0.2, 0.2, 0.3); }
     if (this.jumped && this.jumpKey && !input.keys.has('Space') && this.vel.y > 2.6) { this.vel.y *= 0.55; this.jumpKey = false; }   // short hop
     let target = 0, turn = null;
     const k0 = this.state === 'attack' ? this.atk.move : 1;
@@ -151,14 +150,13 @@ export class Player {
     } else { this.airT += h; this.coyote -= h; this.peakY = Math.max(this.peakY, this.pos.y); }
     if (m.y < this.vel.y * h * 0.5 && this.vel.y > 0) this.vel.y = 0;          // bumped a ceiling or prop overhead
     this.pos.x += m.x; this.pos.y += m.y; this.pos.z += m.z;
-    if (this.pos.y < -5) { this.pos.set(this.spawn.x, this.cy + 0.5, this.spawn.z); this.vel.set(0, 0, 0); }
+    if (this.pos.y < -5) { this.pos.set(this.spawn.x, this.spawn.y + this.cy + 0.5, this.spawn.z); this.vel.set(0, 0, 0); }
     this.body.setNextKinematicTranslation(this.pos);
     if (this.held) this.carry(h);
   }
 
   land(drop, speed) {
     const k = clamp((speed - 3) / 9, 0, 1), feet = a1.set(this.pos.x, this.pos.y - this.cy + 0.05, this.pos.z);
-    this.fx.audio.step(1.6 + 2 * k);
     if (speed > 3) { this.landT = 0; this.landK = 0.45 + 0.55 * k; this.fx.dust(feet, 4 + Math.round(8 * k), [0.6, 0.57, 0.52], 0.25 + 0.3 * k, 0.3, 0.35 + 0.2 * k); }
     if (k > 0.45) this.fx.shake(0.18 * k);
     void drop;
@@ -176,13 +174,12 @@ export class Player {
   }
   grab() {
     const best = this.grabOverride?.() || this.pick();
-    if (!best) { this.fx.audio.impact('soft', 0.2); return; }
+    if (!best) return;
     this.hold(best);
   }
   hold(best) {
     this.held = best; this.target = null; best.held = true; best.body.setGravityScale(0, true); best.body.wakeUp();
     for (let i = 0; i < best.body.numColliders(); i++) best.body.collider(i).setCollisionGroups(GROUPS.debris);
-    this.fx.audio.charge();
   }
   carry(h) {
     const e = this.held, b = e.body, t = b.translation(), c = this.world.position(e, a1), off = a2.set(c.x - t.x, c.y - t.y, c.z - t.z);
@@ -197,7 +194,7 @@ export class Player {
     const dir = this.aim ? a1.copy(this.aim) : a1.copy(this.fwd); dir.y = Math.max(dir.y, -0.25) + 0.16; dir.normalize();
     const sp = Math.min(19, 9 + 220 / (e.mass + 6));
     b.setLinvel({ x: dir.x * sp, y: dir.y * sp, z: dir.z * sp }, true); b.setAngvel({ x: (Math.random() - 0.5) * 6, y: (Math.random() - 0.5) * 6, z: (Math.random() - 0.5) * 6 }, true);
-    e.immune = this.world.time + 0.05; this.fx.audio.whoosh(1.2); this.fx.shake(0.12);
+    e.immune = this.world.time + 0.05; this.fx.shake(0.12);
     this.fx.ring(this.world.position(e, a2).clone(), 0.1, 0.7, 0.25, 0xb050ff, dir.clone());
   }
 
@@ -240,7 +237,7 @@ export class Player {
     if (cur) L.time(cur.clip, this.atkT);
     L.apply();
     this.mixer.update(0);
-    if (this.grounded && sp > 1.2) { const ph = Math.floor((this.runT / L.dur.Run) * 2); if (ph !== this.stepPhase) { this.stepPhase = ph; this.fx.audio.step(0.6 + sp * 0.12); } }
+    if (this.grounded && sp > 1.2) { const ph = Math.floor((this.runT / L.dur.Run) * 2); if (ph !== this.stepPhase) { this.stepPhase = ph; if (this.pos.y - this.cy > -0.3) this.fx.dust(a1.set(root.position.x, root.position.y + 0.04, root.position.z), sp > 3.5 ? 3 : 1, [0.78, 0.66, 0.5], 0.12, 0.18, 0.22); } }
     root.updateMatrixWorld(true);
     this.springs.update(dt);
     // bat segment in world space
@@ -253,7 +250,7 @@ export class Player {
     if (this.state === 'attack' && A.win && dt > 0) {
       const ct = this.atkT;
       if (ct >= A.win[0] && ct <= A.win[1]) {
-        if (!this.swished) { this.swished = true; this.fx.audio.whoosh(this.atkType === 'smash' ? 1.4 : 1); }
+       
         const n = Math.min(12, Math.max(1, Math.ceil(this.tip.distanceTo(this.tipPrev) / 0.14)));
         for (let i = 1; i <= n; i++) {
           const g = a2.lerpVectors(this.gripPrev, this.grip, i / n).clone(), t = a3.lerpVectors(this.tipPrev, this.tip, i / n).clone();
@@ -295,8 +292,7 @@ export class Player {
     this.world.explode(p, 2.9 + 0.9 * pk, 240 + 130 * pk, { lift: 1.1, push: 7 + 3 * pk });
     this.fx.decal(p, 2.8, 'crack'); this.fx.ring(new THREE.Vector3(p.x, p.y + 0.05, p.z), 0.2, 3.1, 0.4, 0xffe2b0);
     this.fx.dust(new THREE.Vector3(p.x, p.y + 0.08, p.z), 34, [0.66, 0.63, 0.58], 1.2, 0.9, 0.8); this.fx.chips(p, UP, [0.5, 0.48, 0.45], 26, 5); this.fx.sparks(p, UP, 18);
-    this.fx.flash(new THREE.Vector3(p.x, p.y + 0.4, p.z), 0xffd9a0, 14, 0.25);
-    this.fx.audio.slam(); this.fx.shake(0.85); this.fx.hitstop(0.1);
+    this.fx.flash(new THREE.Vector3(p.x, p.y + 0.4, p.z), 0xffd9a0, 14, 0.25); this.fx.shake(0.85); this.fx.hitstop(0.1);
   }
 
   blast() {
@@ -312,6 +308,6 @@ export class Player {
     for (let i = 0; i < 3; i++) this.fx.ring(o.clone().addScaledVector(dir, 0.3 + i * 0.5), 0.15, 1.0 + i * 0.7, 0.35 + i * 0.08, i % 2 ? 0xff9a40 : 0xb060ff, dir);
     for (let i = 0; i < 60; i++) { const s = 6 + Math.random() * 14; this.fx.glowP.emit(o, { x: dir.x * s + (Math.random() - 0.5) * 5, y: (Math.random() - 0.5) * 5 + 0.5, z: dir.z * s + (Math.random() - 0.5) * 5 }, i % 3 ? [0.75, 0.3, 1] : [1, 0.6, 0.25], 1.3, 0.06 + Math.random() * 0.08, 0.2 + Math.random() * 0.35, 0, 2.5, 0); }
     this.fx.dust(new THREE.Vector3(o.x + dir.x, 0.1, o.z + dir.z), 16, [0.6, 0.57, 0.52], 1.0, 0.5, 0.7);
-    this.fx.flash(o.clone().addScaledVector(dir, 0.5), 0xb060ff, 22, 0.3); this.fx.audio.blast(); this.fx.shake(0.55); this.landed = true;
+    this.fx.flash(o.clone().addScaledVector(dir, 0.5), 0xb060ff, 22, 0.3); this.fx.shake(0.55); this.landed = true;
   }
 }

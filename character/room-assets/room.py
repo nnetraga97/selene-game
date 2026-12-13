@@ -1,10 +1,11 @@
-"""The static room: geometry, PBR texture sets, colliders and a baked lightmap (Cycles).
+"""The Net Loft: a fisher's boathouse at sunset. Geometry, hand-painted texture sets, colliders and a baked
+lightmap (Cycles).
 
-All layout is authored in game space (x right, y up, z towards the camera's default back wall), metres.
+All layout is authored in game space (x east, y up, z south; the sea is to the north), metres.
   blender-python room.py -- <out dir> [--samples N] [--size N] [--nobake]
 Writes room.raw.json/.bin (packed by pack.mjs), tex/room_*.webp and tex/lightmap.webp.
 """
-import bpy, bmesh, sys, os, json, math
+import bpy, bmesh, sys, os, json, math, random
 import numpy as np
 from mathutils import Vector, Matrix
 
@@ -12,29 +13,30 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 argv = sys.argv[sys.argv.index("--") + 1:]
 OUT = argv[0]
 def opt(name, d): return type(d)(argv[argv.index(name) + 1]) if name in argv else d
-SAMPLES = opt("--samples", 160); LM = opt("--size", 3072); NOBAKE = "--nobake" in argv
+SAMPLES = opt("--samples", 160); LM = opt("--size", 2048); NOBAKE = "--nobake" in argv
 os.makedirs(os.path.join(OUT, "tex"), exist_ok=True)
+PAINT = os.path.join(OUT, "paint"); os.makedirs(PAINT, exist_ok=True)
 
-W, D, H = 14.0, 11.0, 5.2
+W, D = 12.0, 10.0
 X0, X1, Z0, Z1 = -W / 2, W / 2, -D / 2, D / 2
+EH, RH = 3.0, 6.7                                           # eaves and ridge height (the ridge runs north-south)
+K = (RH - EH) / (W / 2); ANG = math.atan(K)
+H = RH
 
-# material -> (Poly Haven texture set, metres per repeat, texture size)
+# material -> (painted texture, metres per repeat, texture size)
 MATS = {
-    "floor":    ("concrete_floor_worn_001", 3.2, 2048),
-    "brick":    ("red_brick_plaster_patch_02", 2.4, 2048),
-    "concrete": ("concrete_wall_008", 2.6, 1024),
-    "paint":    ("painted_concrete", 2.2, 1024),
-    "roof":     ("corrugated_iron_02", 2.0, 1024),
-    "steel":    ("green_metal_rust", 1.6, 1024),
-    "oxide":    ("rusty_painted_metal", 1.6, 1024),
-    "shutter":  ("painted_metal_shutter", 1.5, 1024),
-    "plate":    ("metal_plate", 1.0, 1024),
-    "woodfloor": ("wood_floor_worn", 2.2, 2048),
-    "plaster":  ("plastered_wall_04", 2.4, 1024),
-    "planks":   ("wood_planks", 1.6, 1024),
+    "floor":   ("planks_h", 2.4, 1024),      # honey floor boards running east-west
+    "boards":  ("boards_v", 2.0, 1024),      # weathered turquoise wall boards
+    "timber":  ("timber", 1.6, 512),         # dark frame: posts, beams, rafters
+    "thatch":  ("thatch", 2.2, 1024),
+    "cream":   ("limewash", 2.4, 512),
+    "mat":     ("mat", 1.2, 512),            # woven reed
+    "coral":   ("coral", 1.6, 512),          # painted accents: the bar, the boat's sheer strake
+    "hull":    ("hullpaint", 1.8, 512),
+    "jetty":   ("jetty", 2.4, 1024),
+    "doorL":   ("boards_v", 2.0, 1024), "doorR": ("boards_v", 2.0, 1024), "bar": ("coral", 1.6, 512),
 }
-# extra texture sets used by the game for things it builds itself
-EXTRA = {"snow": ("snow_02", 1024), "carpet": ("dirty_carpet", 1024), "velvet": ("velour_velvet", 512)}
+ALIAS = {"doorL": "boards", "doorR": "boards", "bar": "coral"}     # meshes that reuse another material's texture
 INNER = {"wood": ("plywood", 512), "solid": ("concrete_debris", 512), "ceramic": ("worn_plaster_wall", 256)}
 
 geo = {k: {"pos": [], "nor": [], "uv": [], "idx": []} for k in MATS}
@@ -45,7 +47,7 @@ def quad(mat, p, n, uvs):
     g["pos"] += p; g["nor"] += [n] * 4; g["uv"] += uvs; g["idx"] += [b, b + 1, b + 2, b, b + 2, b + 3]
 
 def box(mat, c, s, collide=True, faces="xXyYzZ", rot=0.0, uvrot=False, sound=None):
-    """Axis-aligned box (optionally rotated about its z axis by `rot`, for truss diagonals)."""
+    """Axis-aligned box (optionally rotated about its z axis by `rot`, for rafters and roof planes)."""
     cx, cy, cz = c; hx, hy, hz = s[0] / 2, s[1] / 2, s[2] / 2
     t = MATS[mat][1]
     cr, sr = math.cos(rot), math.sin(rot)
@@ -64,15 +66,15 @@ def box(mat, c, s, collide=True, faces="xXyYzZ", rot=0.0, uvrot=False, sound=Non
     for k in faces:
         n, ps, uvf = F[k]
         wp = [tf(*p) for p in ps]
-        if rot:  uv = [((p[0] + cx) / t, (p[1] + cy) / t) if k in "Zz" else (uvf(p)[0] / t, uvf(p)[1] / t) for p in ps]
+        if rot:  uv = [((p[0] + cx) / t, (p[1] + cy) / t) if k in "Zz" else (uvf(p)[0] / t, (uvf(p)[1] + cz) / t) for p in ps]
         else:    uv = [uvf(q) for q in wp]; uv = [(u / t, v / t) for u, v in uv]
         if uvrot: uv = [(v, u) for u, v in uv]
         quad(mat, wp, tn(*n), uv)
     if collide and not rot:
         colliders.append([round(v, 4) for v in (cx, cy, cz, hx, hy, hz)] + [sound or mat])
 
-def cyl(mat, a, b, r, seg=14, collide=False):
-    """Capped-less cylinder between two points (pipes, conduit)."""
+def cyl(mat, a, b, r, seg=10):
+    """Open cylinder between two points (poles, rope, bamboo)."""
     a = Vector(a); b = Vector(b); ax = (b - a); L = ax.length; ax.normalize()
     u = ax.cross(Vector((0, 1, 0)) if abs(ax.y) < 0.9 else Vector((1, 0, 0))).normalized(); v = ax.cross(u)
     t = MATS[mat][1]
@@ -86,26 +88,53 @@ def cyl(mat, a, b, r, seg=14, collide=False):
         g["uv"] += [(0, c0), (0, c1), (L / t, c1), (L / t, c0)]
         g["idx"] += [base, base + 1, base + 2, base, base + 2, base + 3]
 
-# ---------------------------------------------------------------------------- layout
-# Four spaces: the storage bay (origin), a range hall to the east through the loading door, a lounge to the
-# west through a doorway, and a small room behind the range's east wall that is only reached from the catwalk.
-T = 0.3
-RX0, RX1, RZ1 = X1 + T, X1 + T + 9.0, 3.0                  # range hall
-LX0, LX1, LZ1, LH = X0 - T - 8.0, X0 - T, 2.5, 4.6         # lounge
-SX0, SX1, SZ1, SY = RX1 + T, RX1 + T + 3.0, -2.9, 2.7      # hidden room (floor at catwalk height)
-DZ, DW, DH = -1.75, 2.9, 3.5                               # loading door, bay <-> range
-LD = (-2.9, -0.9, 2.6)                                     # lounge doorway: z0, z1, height
-SD = (-4.9, -3.9, 4.8)                                     # hidden room doorway: z0, z1, top
-HOLE = (9.5, 11.5, -1.5, 0.5)                              # open roof hatch over the range: x0, x1, z0, z1
-CAT = (RX1 - 1.4, SY)                                      # catwalk: west edge x, deck height
-STAIR = (9.8, CAT[0], 1.9, RZ1)                            # stair flight: x0 (foot), x1 (top), z0, z1
+def extrude(mat, prof, f, a, b, closed=True, caps=False, v0=0.0):
+    """Profile (list of (u, v)) swept from t = a to t = b; f(u, v, t) places a point. Faces are flat and
+    wound to face away from the profile's centroid."""
+    t = MATS[mat][1]; n = len(prof)
+    cu = sum(p[0] for p in prof) / n; cv = sum(p[1] for p in prof) / n; per = v0
+    for i in range(n if closed else n - 1):
+        p, q = prof[i], prof[(i + 1) % n]
+        L = math.hypot(q[0] - p[0], q[1] - p[1])
+        if L < 1e-9: continue
+        P = [Vector(f(p[0], p[1], a)), Vector(f(q[0], q[1], a)), Vector(f(q[0], q[1], b)), Vector(f(p[0], p[1], b))]
+        nrm = (P[1] - P[0]).cross(P[3] - P[0]).normalized()
+        mu, mv = (p[0] + q[0]) / 2, (p[1] + q[1]) / 2
+        ex, ey = (q[0] - p[0]) / L, (q[1] - p[1]) / L; ox, oy = ey, -ex
+        if ox * (mu - cu) + oy * (mv - cv) < 0: ox, oy = -ox, -oy
+        out = Vector(f(mu + ox * 0.01, mv + oy * 0.01, (a + b) / 2)) - Vector(f(mu, mv, (a + b) / 2))
+        uv = [(a / t, per / t), (a / t, (per + L) / t), (b / t, (per + L) / t), (b / t, per / t)]
+        if nrm.dot(out) < 0: P = [P[1], P[0], P[3], P[2]]; uv = [uv[1], uv[0], uv[3], uv[2]]; nrm = -nrm
+        quad(mat, [tuple(x) for x in P], tuple(nrm), uv)
+        per += L
+    if caps and n == 4:
+        for (tt, sgn) in ((a, -1), (b, 1)):
+            P = [Vector(f(p[0], p[1], tt)) for p in prof]
+            nrm = (P[1] - P[0]).cross(P[3] - P[0]).normalized()
+            axis = (Vector(f(cu, cv, b)) - Vector(f(cu, cv, a))).normalized() * sgn
+            uv = [(p[0] / t, p[1] / t) for p in prof]
+            if nrm.dot(axis) < 0: P = P[::-1]; uv = uv[::-1]; nrm = -nrm
+            quad(mat, [tuple(x) for x in P], tuple(nrm), uv)
+
+def chamfer(w, d, c):
+    hw, hd = w / 2, d / 2
+    return [(-hw + c, -hd), (hw - c, -hd), (hw, -hd + c), (hw, hd - c), (hw - c, hd), (-hw + c, hd), (-hw, hd - c), (-hw, -hd + c)]
 
 def slab(mat, x0, x1, y0, y1, z0, z1, **kw):
     box(mat, ((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), (x1 - x0, y1 - y0, z1 - z0), **kw)
 
-def wall(axis, at, a, b, y0, y1, lo, hi, holes=(), t=T):
-    """Wall with mid-plane `at` on `axis`, spanning a..b on the other horizontal axis. `lo` / `hi` are the
-    materials of the faces looking down / up the axis (None: never seen). holes: (u0, u1, v0, v1)."""
+def post(x, z, top, base=0.0, s=0.2, mat="timber", collide=True):
+    """Square timber with chamfered arrises."""
+    extrude(mat, chamfer(s, s, 0.03), lambda u, v, t: (x + u, t, z + v), base, top)
+    if collide: colliders.append([x, (base + top) / 2, z, s / 2, (top - base) / 2, s / 2, "timber"])
+
+def beam_x(x0, x1, y, z, h=0.2, w=0.16, mat="timber"):
+    extrude(mat, chamfer(w, h, 0.025), lambda u, v, t: (t, y + v, z + u), x0, x1)
+def beam_z(z0, z1, x, y, h=0.2, w=0.16, mat="timber"):
+    extrude(mat, chamfer(w, h, 0.025), lambda u, v, t: (x + u, y + v, t), z0, z1)
+
+def wall(axis, at, a, b, y0, y1, lo, hi, holes=(), t=0.08):
+    """Board wall with mid-plane `at` on `axis`. `lo` / `hi`: materials of the faces looking down / up the axis."""
     spans = []; u = a
     for (u0, u1, v0, v1) in sorted(holes):
         if u0 > u: spans.append((u, u0, y0, y1))
@@ -114,212 +143,296 @@ def wall(axis, at, a, b, y0, y1, lo, hi, holes=(), t=T):
         u = u1
     if u < b: spans.append((u, b, y0, y1))
     for (u0, u1, v0, v1) in spans:
-        both = lo and hi
         for side, mat in ((-1, lo), (1, hi)):
-            if not mat: continue
-            th = t / 2 if both else t; c = at + side * t / 4 if both else at
-            if axis == "z": box(mat, ((u0 + u1) / 2, (v0 + v1) / 2, c), (u1 - u0, v1 - v0, th), collide=False, faces=("z" if side < 0 else "Z") + "xXyY")
-            else:           box(mat, (c, (v0 + v1) / 2, (u0 + u1) / 2), (th, v1 - v0, u1 - u0), collide=False, faces=("x" if side < 0 else "X") + "zZyY")
-        if axis == "z": colliders.append([(u0 + u1) / 2, (v0 + v1) / 2, at, (u1 - u0) / 2, (v1 - v0) / 2, t / 2, "brick"])
-        else:           colliders.append([at, (v0 + v1) / 2, (u0 + u1) / 2, t / 2, (v1 - v0) / 2, (u1 - u0) / 2, "brick"])
+            c = at + side * t / 4
+            if axis == "z": box(mat, ((u0 + u1) / 2, (v0 + v1) / 2, c), (u1 - u0, v1 - v0, t / 2), collide=False, faces=("z" if side < 0 else "Z") + "xXyY")
+            else:           box(mat, (c, (v0 + v1) / 2, (u0 + u1) / 2), (t / 2, v1 - v0, u1 - u0), collide=False, faces=("x" if side < 0 else "X") + "zZyY")
+        if axis == "z": colliders.append([(u0 + u1) / 2, (v0 + v1) / 2, at, (u1 - u0) / 2, (v1 - v0) / 2, 0.12, "wood"])
+        else:           colliders.append([at, (v0 + v1) / 2, (u0 + u1) / 2, 0.12, (v1 - v0) / 2, (u1 - u0) / 2, "wood"])
 
-# floors
-slab("floor", X0 - T, X1 + T, -0.3, 0, Z0 - T, Z1 + T, faces="Y")
-slab("floor", RX0, RX1 + T, -0.3, 0, Z0 - T, RZ1 + T, faces="Y")
-slab("woodfloor", LX0 - T, LX1, -0.3, 0, Z0 - T, LZ1 + T, faces="Y", uvrot=True)
-slab("planks", RX1, SX1 + T, SY - 0.25, SY, Z0 - T, SZ1 + T, faces="Y")
-# roofs
-slab("roof", X0 - T, X1 + T, H, H + 0.2, Z0 - T, Z1 + T, faces="y")
-hx0, hx1, hz0, hz1 = HOLE
-for (a, b, c, d) in ((RX0, RX1 + T, Z0 - T, hz0), (RX0, RX1 + T, hz1, RZ1 + T), (RX0, hx0, hz0, hz1), (hx1, RX1 + T, hz0, hz1)):
-    slab("roof", a, b, H, H + 0.2, c, d, faces="y")
-for (c, s, f) in ((((hx0 + hx1) / 2, H + 0.4, hz0 - 0.04), (hx1 - hx0, 0.8, 0.08), "Z"), (((hx0 + hx1) / 2, H + 0.4, hz1 + 0.04), (hx1 - hx0, 0.8, 0.08), "z"),
-                  ((hx0 - 0.04, H + 0.4, (hz0 + hz1) / 2), (0.08, 0.8, hz1 - hz0), "X"), ((hx1 + 0.04, H + 0.4, (hz0 + hz1) / 2), (0.08, 0.8, hz1 - hz0), "x")):
-    box("oxide", c, s, collide=False, faces=f)                                                     # hatch curb
-slab("planks", LX0 - T, LX1, LH, LH + 0.2, Z0 - T, LZ1 + T, faces="y")
-slab("roof", SX0, SX1 + T, H, H + 0.2, Z0 - T, SZ1 + T, faces="y")
+def roof_y(x): return RH - abs(x) * K
 
-# windows: x, width, sill, head, room
-WINS = [(-4.4, 2.9, 2.05, 4.35), (0.0, 2.9, 2.05, 4.35), (4.4, 2.9, 2.05, 4.35), (13.0, 2.9, 2.05, 4.35), (-10.6, 2.4, 1.05, 3.25)]
-def holes_in(a, b): return [(x - w / 2, x + w / 2, y0, y1) for (x, w, y0, y1) in WINS if a < x < b]
-ZN = Z0 - T / 2
-wall("z", ZN, X0 - T, X1 + T, 0, H, None, "brick", holes_in(X0, X1))
-wall("z", ZN, RX0, RX1 + T, 0, H, None, "brick", holes_in(RX0, RX1))
-wall("z", ZN, LX0 - T, LX1, 0, LH, None, "plaster", holes_in(LX0, LX1))
-wall("z", ZN, SX0, SX1 + T, SY, H, None, "plaster")
+# ---------------------------------------------------------------------------- layout
+# floor
+slab("floor", X0 - 0.3, X1 + 0.3, -0.3, 0, Z0 - 0.3, Z1 + 0.3, faces="Y")
+
+# ---- frame: posts, sill and wall plates, tie beams with king posts and struts, ridge, purlins, rafters
+FRAMES = (-2.5, 0.0, 2.5)                                   # z of the three cross frames
+for z in (Z0, -2.5, 0.0, 2.5, Z1):
+    for x in (X0, X1): post(x, z, EH, s=0.24)
+for x in (X0 + 0.02, X1 - 0.02):
+    beam_z(Z0, Z1, x, EH, h=0.22, w=0.2)                    # wall plate
+    beam_z(Z0, Z1, x, 0.09, h=0.18, w=0.14)                 # sill
+for z in (Z0 + 0.02, Z1 - 0.02): beam_x(X0, X1, 0.09, z, h=0.18, w=0.14) if z > 0 else None
+for z in FRAMES:
+    beam_x(X0, X1, EH, z, h=0.26, w=0.2)
+    post(0, z, RH - 0.1, base=EH + 0.13, s=0.18, collide=False)
+    for sgn in (-1, 1):                                     # struts from the king post foot up to the rafters
+        L = 2.3; a = math.radians(38) * sgn
+        box("timber", (sgn * L / 2 * math.cos(a) * 1.0, EH + 0.2 + abs(L / 2 * math.sin(a)), z), (L, 0.12, 0.12), collide=False, rot=a)
+    colliders.append([0, EH, z, W / 2, 0.13, 0.1, "timber"])
+beam_z(Z0 - 0.6, Z1 + 0.6, 0, RH - 0.12, h=0.24, w=0.2)     # ridge
+SLOPE = math.hypot(W / 2, RH - EH)
+for sgn in (-1, 1):
+    for f in (0.3, 0.62):                                   # purlins
+        x = sgn * (W / 2) * (1 - f); beam_z(Z0 - 0.5, Z1 + 0.5, x, roof_y(x) - 0.2, h=0.16, w=0.14)
+    for z in np.arange(Z0, Z1 + 0.01, 0.625):               # rafters
+        box("timber", (sgn * (W / 4 + 0.2), (EH + RH) / 2 - 0.09 - 0.2 * K, float(z)), (SLOPE + 0.5, 0.1, 0.07), collide=False, rot=-sgn * ANG, faces="yzZ")
+    # thatch: underside seen from inside, top and eave edge seen from the jetty
+    box("thatch", (sgn * (W / 4 + 0.35), (EH + RH) / 2 + 0.1 - 0.35 * K, 0), (SLOPE + 0.85, 0.28, D + 1.4), collide=False, rot=-sgn * ANG, faces="yYzZ" + ("x" if sgn < 0 else "X"))
+box("thatch", (0, RH + 0.22, 0), (0.7, 0.2, D + 1.5), collide=False, faces="xXYzZ")                           # ridge cap
+
+# ---- side walls: boards to 1.95, then an open strip under the eaves with bamboo bars
+SIDE = 1.95
+for x, lo, hi in ((X0, "boards", "boards"), (X1, "boards", "boards")):
+    wall("x", x, Z0, Z1, 0.18, SIDE, lo, hi)
+    beam_z(Z0, Z1, x, SIDE + 0.05, h=0.1, w=0.14)
+    for z in np.arange(Z0 + 0.3, Z1, 0.3):
+        if min(abs(z - p) for p in (Z0, -2.5, 0.0, 2.5, Z1)) > 0.14: cyl("mat", (x, SIDE + 0.1, float(z)), (x, EH - 0.1, float(z)), 0.022, seg=6)
+    colliders.append([x, (SIDE + EH) / 2, 0, 0.12, (EH - SIDE) / 2, D / 2, "wood"])
+
+# ---- gable walls. North (the sea side): the sea doors and two window openings. Above the tie: spaced slats.
+DOOR = (1.6, 3.0)                                           # half width, height
+WINS = [(-3.9, 2.2, 1.0, 2.3), (3.9, 2.2, 1.0, 2.3)]       # x, width, sill, head
+holes = [(-DOOR[0], DOOR[0], 0, DOOR[1])] + [(x - w / 2, x + w / 2, y0, y1) for (x, w, y0, y1) in WINS]
+wall("z", Z0, X0, X1, 0.18, EH + 0.3, "boards", "boards", sorted(holes))
+wall("z", Z1, X0, X1, 0.18, EH + 0.3, "boards", "boards")
+for z, sgn in ((Z0, 1), (Z1, -1)):
+    y = EH + 0.42
+    while y < RH - 0.5:                                     # slats: gaps on the sea side let the low sun through
+        hw = (RH - y - 0.12) / K - 0.12; gap = 0.075 if z < 0 else 0.0
+        box("boards", (0, y + (0.17 - gap) / 2, z), (2 * hw, 0.17 - gap, 0.05), collide=False, faces="zZyY")
+        y += 0.17
+    colliders.append([0, (EH + RH) / 2, z, W / 2, (RH - EH) / 2, 0.1, "wood"])
+    for x in (-3.0, 3.0): post(x, z, roof_y(x) - 0.12, base=0.0, s=0.2)
+    for sg in (-1, 1):                                      # gable rafters and barge boards
+        box("timber", (sg * (W / 4 + 0.2), (EH + RH) / 2 - 0.06 - 0.2 * K, z), (SLOPE + 0.5, 0.2, 0.14), collide=False, rot=-sg * ANG, faces="xXyYzZ")
+# door posts, lintel, window frames with a sloped sill and a mullion
+for x in (-DOOR[0] - 0.11, DOOR[0] + 0.11): post(x, Z0, roof_y(x) - 0.12, s=0.22)
+beam_x(-DOOR[0] - 0.3, DOOR[0] + 0.3, DOOR[1] + 0.12, Z0, h=0.24, w=0.24)
 for (x, w, y0, y1) in WINS:
-    lounge = x < X0
-    box("planks" if lounge else "concrete", (x, y0 - 0.04, Z0 + 0.03), (w + 0.3, 0.1, 0.36), collide=False)      # sill
-    if not lounge: box("concrete", (x, y1 + 0.09, Z0 - 0.05), (w + 0.3, 0.18, 0.24), collide=False)             # lintel
-    zf = Z0 - 0.13; nx, ny = (4, 3) if not lounge else (3, 3)
-    for i in range(nx + 1):
-        box("steel", (x - w / 2 + w * i / nx, (y0 + y1) / 2, zf), (0.06 if i in (0, nx) else 0.04, y1 - y0, 0.06), collide=False)
-    for j in range(ny + 1):
-        box("steel", (x, y0 + (y1 - y0) * j / ny, zf), (w, 0.06 if j in (0, ny) else 0.04, 0.06), collide=False)
+    extrude("timber", [(-0.16, -0.08), (0.16, -0.08), (0.16, 0.0), (-0.16, 0.05)], lambda u, v, t, y0=y0: (t, y0 + v, Z0 + u), x - w / 2 - 0.1, x + w / 2 + 0.1, caps=True)
+    beam_x(x - w / 2 - 0.1, x + w / 2 + 0.1, y1 + 0.05, Z0, h=0.1, w=0.16)
+    for xx in (x - w / 2 - 0.04, x, x + w / 2 + 0.04): post(xx, Z0, y1, base=y0, s=0.08, collide=False)
+    # reed blind, rolled up under the head
+    cyl("mat", (x - w / 2 + 0.05, y1 - 0.1, Z0 + 0.1), (x + w / 2 - 0.05, y1 - 0.1, Z0 + 0.1), 0.09, seg=10)
+    slab("mat", x - w / 2 + 0.05, x + w / 2 - 0.05, y1 - 0.42, y1 - 0.1, Z0 + 0.085, Z0 + 0.1, collide=False, faces="Zz")
+    colliders.append([x, (y0 + y1) / 2, Z0, w / 2, (y1 - y0) / 2, 0.12, "wood"])                              # nobody climbs out of a window
 
-wall("z", Z1 + T / 2, X0 - T, X1 + T, 0, H, "brick", None)
-# bay | lounge
-XW = X0 - T / 2
-wall("x", XW, Z0, LZ1 + T, 0, LH, "plaster", "brick", [(LD[0], LD[1], 0, LD[2])])
-wall("x", XW, Z0, LZ1 + T, LH, H, None, "brick")
-wall("x", XW, LZ1 + T, Z1, 0, H, None, "brick")
-# bay | range
-XE = X1 + T / 2
-wall("x", XE, Z0, RZ1, 0, H, "brick", "brick", [(DZ - DW / 2, DZ + DW / 2, 0, DH)])
-wall("x", XE, RZ1, Z1, 0, H, "brick", None)
-wall("z", RZ1 + T / 2, RX0, RX1 + T, 0, H, "brick", None)
-# range | hidden room
-XS = RX1 + T / 2
-wall("x", XS, Z0, SZ1, SY, H, "brick", "plaster", [(SD[0], SD[1], SY, SD[2])])
-wall("x", XS, Z0, SZ1, 0, SY, "brick", None)
-wall("x", XS, SZ1, RZ1, 0, H, "brick", None)
-wall("z", SZ1 + T / 2, SX0, SX1 + T, SY, H, "plaster", None)
-wall("x", SX1 + T / 2, Z0, SZ1, SY, H, "plaster", None)
-# lounge outer walls
-wall("x", LX0 - T / 2, Z0, LZ1, 0, LH, None, "plaster")
-wall("z", LZ1 + T / 2, LX0 - T, LX1, 0, LH, "plaster", None)
+# ---- sea doors (their own meshes: the game swings them), the bar across them, its brackets
+LEAF = DOOR[0] - 0.02
+for name, sgn in (("doorL", -1), ("doorR", 1)):
+    x0, x1 = sorted((sgn * 0.015, sgn * (DOOR[0] - 0.005)))
+    slab(name, x0, x1, 0.03, DOOR[1] - 0.02, Z0 - 0.035, Z0 + 0.035, collide=False)
+for sgn in (-1, 1):                                         # ledges and a brace on the inside of each leaf (part of the leaf)
+    name = "doorL" if sgn < 0 else "doorR"; xc = sgn * DOOR[0] / 2
+    for y in (0.45, 2.55): box(name, (xc, y, Z0 + 0.06), (DOOR[0] - 0.14, 0.16, 0.05), collide=False, faces="xXyYZ")
+    box(name, (xc, 1.5, Z0 + 0.06), (2.5, 0.14, 0.05), collide=False, rot=sgn * math.radians(57), faces="xXyYZ")
+BAR_Y = 1.22
+extrude("bar", chamfer(0.12, 0.16, 0.03), lambda u, v, t: (t, BAR_Y + v, Z0 + 0.16 + u), -DOOR[0] - 0.32, DOOR[0] + 0.32, caps=False)
+for x in (-DOOR[0] - 0.16, DOOR[0] + 0.16):                 # U brackets
+    for dz in (0.085, 0.235): slab("timber", x - 0.07, x + 0.07, BAR_Y - 0.14, BAR_Y + 0.14, Z0 + dz - 0.012, Z0 + dz + 0.012, collide=False)
+    slab("timber", x - 0.07, x + 0.07, BAR_Y - 0.14, BAR_Y - 0.1, Z0 + 0.07, Z0 + 0.25, collide=False)
 
-# painted dado with a cap rail (bay), cut at the two doorways
-DADO = 1.05
-def dado(c, s):
-    box("paint", c, s, collide=False)
-    box("concrete", (c[0], DADO + 0.03, c[2]), (s[0] + (0.04 if s[0] < 1 else 0), 0.06, s[2] + (0.04 if s[2] < 1 else 0)), collide=False)
-dado((0, DADO / 2, Z0 + 0.03), (W, DADO, 0.06)); dado((0, DADO / 2, Z1 - 0.03), (W, DADO, 0.06))
-for (x, cuts) in ((X0 + 0.03, (LD[0], LD[1])), (X1 - 0.03, (DZ - DW / 2 - 0.2, DZ + DW / 2 + 0.2))):
-    for (a, b) in ((Z0, cuts[0]), (cuts[1], Z1)): dado((x, DADO / 2, (a + b) / 2), (0.06, DADO, b - a))
-# lounge: plank wainscot, door casing, ceiling beams
-WAIN = 1.0
-def wains(x0, x1, z0, z1):
-    slab("planks", x0, x1, 0, WAIN, z0, z1, collide=False, uvrot=abs(x1 - x0) > abs(z1 - z0))
-    slab("planks", x0 - 0.015, x1 + 0.015, WAIN, WAIN + 0.05, z0 - 0.015, z1 + 0.015, collide=False)
-wains(LX0, LX1, Z0, Z0 + 0.04); wains(LX0, LX0 + 0.04, Z0, LZ1)
-wains(LX1 - 0.04, LX1, Z0, LD[0] - 0.12); wains(LX1 - 0.04, LX1, LD[1] + 0.12, LZ1)
-wains(LX0, -12.6, LZ1 - 0.04, LZ1); wains(-10.0, LX1, LZ1 - 0.04, LZ1)
-for z in (LD[0] - 0.06, LD[1] + 0.06): slab("planks", LX1 - 0.07, X0 + 0.05, 0, LD[2] + 0.12, z - 0.06, z + 0.06, collide=False)
-slab("planks", LX1 - 0.07, X0 + 0.05, LD[2], LD[2] + 0.12, LD[0], LD[1], collide=False)
-for z in (-3.6, -1.5, 0.6):
-    slab("planks", LX0, LX1, LH - 0.26, LH, z - 0.11, z + 0.11, collide=False, faces="yzZ")
-for x in (LX0 + 2.0, LX0 + 6.0):
-    slab("planks", x - 0.09, x + 0.09, LH - 0.2, LH, Z0, LZ1, collide=False, faces="yxX", uvrot=True)
+# ---- the sleeping platform (south-west): where the player starts
+PX0, PX1, PZ0, PH = X0, X0 + 3.6, Z1 - 3.3, 0.54
+slab("mat", PX0, PX1, PH - 0.05, PH, PZ0, Z1, faces="Y")
+colliders[-1] = [(PX0 + PX1) / 2, PH / 2, (PZ0 + Z1) / 2, (PX1 - PX0) / 2, PH / 2, (Z1 - PZ0) / 2, "wood"]
+beam_x(PX0, PX1 + 0.08, PH - 0.11, PZ0, h=0.22, w=0.16); beam_z(PZ0, Z1, PX1, PH - 0.11, h=0.22, w=0.16)
+slab("boards", PX0, PX1, 0.18, PH - 0.2, PZ0 + 0.02, PZ0 + 0.05, collide=False, faces="z"); slab("boards", PX1 - 0.05, PX1 - 0.02, 0.18, PH - 0.2, PZ0, Z1, collide=False, faces="X")
+for x in (PX0 + 1.2, PX0 + 2.4): post(x, PZ0, PH - 0.2, s=0.14, collide=False)
+post(PX1, PZ0, PH + 1.0, s=0.16)
+for z in (PZ0 + 1.65, Z1 - 0.1): post(PX1, z, PH + 1.0, base=0.0, s=0.14)
+STEP_X = (-5.3, -3.9)
+for i, h in enumerate((PH / 3, PH * 2 / 3)):
+    zc = PZ0 - 0.32 * (2 - i) + 0.16
+    slab("floor", STEP_X[0], STEP_X[1], h - 0.06, h, zc - 0.17, zc + 0.17, collide=False, faces="xXyYz")
+    for x in (STEP_X[0] + 0.06, STEP_X[1] - 0.06): slab("timber", x - 0.04, x + 0.04, 0, h - 0.06, zc - 0.15, zc + 0.15, collide=False, faces="xXz")
+    colliders.append([(STEP_X[0] + STEP_X[1]) / 2, h / 2, zc, (STEP_X[1] - STEP_X[0]) / 2, h / 2, 0.17, "wood"])
+# rails: east edge full, north edge either side of the steps
+def rail(p, q, posts=True):
+    for y in (0.55, 0.98): cyl("mat", (p[0], PH + y, p[1]), (q[0], PH + y, q[1]), 0.03, seg=8)
+    colliders.append([(p[0] + q[0]) / 2, PH + 0.5, (p[1] + q[1]) / 2, abs(q[0] - p[0]) / 2 + 0.04, 0.5, abs(q[1] - p[1]) / 2 + 0.04, "wood"])
+rail((PX1, PZ0), (PX1, Z1 - 0.1)); rail((STEP_X[1] + 0.1, PZ0), (PX1, PZ0)); rail((PX0 + 0.1, PZ0), (STEP_X[0] - 0.1, PZ0))
+for x in (STEP_X[0] - 0.1, STEP_X[1] + 0.1): post(x, PZ0, PH + 1.0, base=PH, s=0.1, collide=False)
+# bed: low frame, mattress, folded coral blanket, bolster
+BX, BZ = PX0 + 1.15, Z1 - 0.75
+slab("timber", BX - 1.0, BX + 1.0, PH, PH + 0.16, BZ - 0.5, BZ + 0.5, faces="xXzZ")
+slab("cream", BX - 0.96, BX + 0.96, PH + 0.16, PH + 0.3, BZ - 0.46, BZ + 0.46, collide=False, faces="xXzZY")
+slab("coral", BX - 0.1, BX + 0.98, PH + 0.3, PH + 0.345, BZ - 0.48, BZ + 0.48, collide=False, faces="xXzZY")
+cyl("cream", (BX - 0.8, PH + 0.39, BZ - 0.36), (BX - 0.8, PH + 0.39, BZ + 0.36), 0.1, seg=10)
 
-# fireplace on the lounge's south wall: brick chimney breast, firebox, hearth, mantel
-FX, FW, FD = -11.3, 2.4, 0.6
-fz = LZ1 - FD
-slab("brick", FX - FW / 2, FX - 0.6, 0, 1.0, fz, LZ1, faces="xXz"); slab("brick", FX + 0.6, FX + FW / 2, 0, 1.0, fz, LZ1, faces="xXz")
-slab("brick", FX - FW / 2, FX + FW / 2, 1.0, LH, fz, LZ1, faces="xXzy")
-slab("brick", FX - 0.6, FX + 0.6, 0, 1.0, LZ1 - 0.12, LZ1, faces="z", collide=False)
-slab("concrete", FX - 0.6, FX + 0.6, 0, 0.03, fz, LZ1 - 0.12, faces="Y", collide=False)
-slab("concrete", FX - FW / 2 - 0.2, FX + FW / 2 + 0.2, 0, 0.07, fz - 0.75, fz, faces="YxXz")
-slab("planks", FX - FW / 2 - 0.14, FX + FW / 2 + 0.14, 1.3, 1.4, fz - 0.24, fz + 0.02, uvrot=True)
-for x in (FX - 0.95, FX + 0.95): slab("planks", x - 0.07, x + 0.07, 1.1, 1.3, fz - 0.16, fz, collide=False)
-slab("steel", FX - 0.6, FX + 0.6, 0.98, 1.04, fz - 0.02, fz + 0.03, collide=False)
+# ---- shelves on the south wall (the game stocks them): three boards on brackets
+SHELF = {"x": (-1.6, 3.4), "z": Z1 - 0.26, "y": (0.62, 1.22, 1.82), "d": 0.4}
+for y in SHELF["y"]:
+    slab("floor", SHELF["x"][0], SHELF["x"][1], y - 0.04, y, Z1 - 0.06 - SHELF["d"], Z1 - 0.06, sound="wood")
+for x in (SHELF["x"][0] + 0.05, 0.9, SHELF["x"][1] - 0.05):
+    post(x, Z1 - 0.08 - SHELF["d"], SHELF["y"][2] + 0.4, s=0.08, collide=False); post(x, Z1 - 0.1, SHELF["y"][2] + 0.4, s=0.08, collide=False)
 
-# concrete piers carrying the trusses; steel roof trusses (Pratt), purlins
-TRUSS_Z = (-3.6, 0.0, 3.6)
-YB, YT = 4.34, 5.02
-def pier(x, z, inward):
-    box("concrete", (x, 2.2, z), (0.4, 4.4, 0.5))
-    box("concrete", (x + 0.08 * inward, 4.47, z), (0.56, 0.14, 0.66), collide=False)
-def truss(xa, xb, z, n):
-    w = xb - xa; cx = (xa + xb) / 2
-    box("steel", (cx, YB, z), (w, 0.14, 0.16), collide=False)
-    box("steel", (cx, YT, z), (w, 0.12, 0.16), collide=False)
-    step = w / n
-    for i in range(1, n): box("steel", (xa + i * step, (YB + YT) / 2, z), (0.07, YT - YB - 0.12, 0.1), collide=False)
-    for i in range(n):
-        up = i < n // 2; ang = math.atan2((YT - YB) * (1 if up else -1), step)
-        box("steel", (xa + (i + 0.5) * step, (YB + YT) / 2, z), (math.hypot(step, YT - YB) - 0.12, 0.06, 0.08), collide=False, rot=ang)
-    colliders.append([cx, (YB + YT) / 2, z, w / 2, (YT - YB) / 2 + 0.07, 0.08, "steel"])
-for z in TRUSS_Z:
-    pier(X0 + 0.2, z, 1); pier(X1 - 0.2, z, -1); truss(X0, X1, z, 8)
-for z in TRUSS_Z[:2]:
-    pier(RX0 + 0.2, z, 1); pier(RX1 - 0.2, z, -1); truss(RX0, RX1, z, 6)
-for x in (-2.2, 2.2): box("concrete", (x, H / 2, Z0 + 0.14), (0.5, H, 0.28))
-for x in (-4.6, 0.0, 4.6): box("concrete", (x, H / 2, Z1 - 0.14), (0.5, H, 0.28))
-for x in np.linspace(X0 + 0.9, X1 - 0.9, 7): box("oxide", (float(x), 5.13, 0), (0.1, 0.12, D), collide=False)
-for x in (RX0 + 0.9, RX0 + 3.6, RX0 + 5.4, RX1 - 0.9):
-    box("oxide", (x, 5.13, (Z0 + RZ1) / 2), (0.1, 0.12, RZ1 - Z0), collide=False)
+# ---- net-mending bench against the east wall: thick top on trestle legs
+BEN = {"x": X1 - 0.5, "z": (0.6, 3.0), "y": 0.86}
+slab("floor", BEN["x"] - 0.38, BEN["x"] + 0.38, BEN["y"] - 0.07, BEN["y"], BEN["z"][0], BEN["z"][1], sound="wood")
+for z in (BEN["z"][0] + 0.25, BEN["z"][1] - 0.25):
+    for sg in (-1, 1): box("timber", (BEN["x"] + sg * 0.2, (BEN["y"] - 0.07) / 2, z), (0.9, 0.08, 0.08), collide=False, rot=sg * math.radians(72))
+    beam_x(BEN["x"] - 0.3, BEN["x"] + 0.3, 0.3, z, h=0.07, w=0.06)
+beam_z(BEN["z"][0] + 0.25, BEN["z"][1] - 0.25, BEN["x"], 0.3, h=0.07, w=0.06)
 
-# loading dock: raised slab with steps, steel nosing
-PX0, PX1, PZ0, PH = X0, X0 + 3.6, Z1 - 2.7, 0.62
-box("concrete", ((PX0 + PX1) / 2, PH / 2, (PZ0 + Z1) / 2), (PX1 - PX0, PH, Z1 - PZ0), faces="XYz")
-box("plate", ((PX0 + PX1) / 2, PH + 0.006, PZ0 + 0.2), (PX1 - PX0, 0.012, 0.4), collide=False, faces="YzX")
-box("plate", (PX1 - 0.2, PH + 0.006, (PZ0 + 0.4 + Z1) / 2), (0.4, 0.012, Z1 - PZ0 - 0.4), collide=False, faces="YX")
-for i, h in enumerate((0.21, 0.42)):
-    box("concrete", (PX1 + 0.3 * (2 - i) - 0.15, h / 2, Z1 - 0.8), (0.3, h, 1.6), faces="XYz")
+# ---- the boat, hauled out on two trestles in the middle of the floor
+BOAT = {"x": 0.5, "z": -0.9, "len": 4.0, "beam": 1.36, "keel": 0.62}
+def station(s):
+    """Half-breadth, keel height and sheer height at s in 0..1 along the boat."""
+    e = abs(2 * s - 1)
+    hb = BOAT["beam"] / 2 * (1 - e ** 2.4) ** 0.62
+    return hb, BOAT["keel"] + 0.2 * e ** 3, BOAT["keel"] + 0.52 + 0.2 * e ** 2
+def section(s):
+    hb, yk, ys = station(s); x = BOAT["x"] + (s - 0.5) * BOAT["len"]
+    pts = [(0.0, yk), (hb * 0.55, yk + 0.07), (hb * 0.9, yk + (ys - yk) * 0.45), (hb, ys - 0.14), (hb * 1.01, ys)]
+    return x, pts
+NST = 14
+for i in range(NST):
+    xa, A = section(i / NST); xb, B = section((i + 1) / NST)
+    for sg in (-1, 1):
+        for j in range(4):
+            mat = "coral" if j == 3 else "hull"
+            P = [(xa, A[j][1], BOAT["z"] + sg * A[j][0]), (xb, B[j][1], BOAT["z"] + sg * B[j][0]), (xb, B[j + 1][1], BOAT["z"] + sg * B[j + 1][0]), (xa, A[j + 1][1], BOAT["z"] + sg * A[j + 1][0])]
+            n = (Vector(P[1]) - Vector(P[0])).cross(Vector(P[3]) - Vector(P[0]))
+            if n.length < 1e-9: n = (Vector(P[2]) - Vector(P[1])).cross(Vector(P[3]) - Vector(P[1]))
+            n.normalize()
+            if n.z * sg < 0: P = [P[1], P[0], P[3], P[2]]; n = -n
+            t = MATS[mat][1]; uv = [(p[0] / t, p[1] / t) for p in P]
+            quad(mat, P, tuple(n), uv)                                        # outside
+            Q = [P[1], P[0], P[3], P[2]]; quad("timber", Q, tuple(-n), [(p[0] / 1.6, p[1] / 1.6) for p in Q])     # inside
+for s in (0.3, 0.52, 0.74):                                 # thwarts
+    hb, yk, ys = station(s); x = BOAT["x"] + (s - 0.5) * BOAT["len"]
+    slab("floor", x - 0.11, x + 0.11, ys - 0.2, ys - 0.16, BOAT["z"] - hb * 0.97, BOAT["z"] + hb * 0.97, collide=False)
+beam_x(BOAT["x"] - BOAT["len"] / 2 + 0.25, BOAT["x"] + BOAT["len"] / 2 - 0.25, BOAT["keel"] - 0.02, BOAT["z"], h=0.1, w=0.07)   # keel
+for s in (0.24, 0.76):                                      # trestles
+    x = BOAT["x"] + (s - 0.5) * BOAT["len"]
+    beam_z(BOAT["z"] - 0.7, BOAT["z"] + 0.7, x, BOAT["keel"] - 0.12, h=0.12, w=0.12)
+    for sg in (-1, 1):
+        for dx in (-0.2, 0.2):
+            a = math.atan2(BOAT["keel"] - 0.18, dx * 1.0)
+            box("timber", (x + dx / 2, (BOAT["keel"] - 0.18) / 2, BOAT["z"] + sg * 0.6), (math.hypot(BOAT["keel"] - 0.18, dx), 0.07, 0.07), collide=False, rot=a)
+colliders.append([BOAT["x"], BOAT["keel"] + 0.3, BOAT["z"], BOAT["len"] / 2 - 0.55, 0.32, BOAT["beam"] / 2 - 0.12, "wood"])
+for sg in (-1, 1): colliders.append([BOAT["x"] + sg * (BOAT["len"] / 2 - 0.3), BOAT["keel"] + 0.45, BOAT["z"], 0.25, 0.25, 0.25, "wood"])
+for s in (0.24, 0.76): colliders.append([BOAT["x"] + (s - 0.5) * BOAT["len"], (BOAT["keel"] - 0.06) / 2, BOAT["z"], 0.12, (BOAT["keel"] - 0.06) / 2, 0.7, "wood"])
 
-# loading door: steel frame, the shutter rolled up into its housing
-for z in (DZ - DW / 2 - 0.08, DZ + DW / 2 + 0.08):
-    box("steel", (X1 - 0.08, DH / 2 + 0.05, z), (0.16, DH + 0.1, 0.16), collide=False)
-box("steel", (X1 - 0.08, DH + 0.13, DZ), (0.16, 0.2, DW + 0.5), collide=False)
-box("shutter", (X1 - 0.24, DH + 0.5, DZ), (0.44, 0.5, DW + 0.4), faces="xyYzZ")
-box("shutter", (X1 - 0.05, DH - 0.13, DZ), (0.05, 0.3, DW), collide=False, faces="xXy")
-box("plate", (XE, 0.004, DZ), (T, 0.008, DW), collide=False, faces="Y")                       # threshold
-box("planks", (XW, 0.004, (LD[0] + LD[1]) / 2), (T, 0.008, LD[1] - LD[0]), collide=False, faces="Y")
-
-# pipe run along the bay's south wall + riser
-for y, r, m in ((3.55, 0.075, "oxide"), (3.82, 0.05, "steel"), (3.3, 0.035, "oxide")):
-    cyl(m, (X0, y, Z1 - 0.2 - r), (X1, y, Z1 - 0.2 - r), r)
-    for x in np.arange(X0 + 0.8, X1, 2.3):
-        cyl(m, (float(x) - 0.03, y, Z1 - 0.2 - r), (float(x) + 0.03, y, Z1 - 0.2 - r), r * 1.45, seg=12)
-for x in np.arange(X0 + 1.4, X1, 2.3):
-    box("steel", (float(x), 3.55, Z1 - 0.08), (0.05, 0.75, 0.16), collide=False)
-cyl("oxide", (5.9, 0, Z1 - 0.3), (5.9, 3.55, Z1 - 0.3), 0.075)
-box("steel", (5.9, 1.3, Z1 - 0.3), (0.22, 0.22, 0.22), collide=False)
-colliders.append([0, 3.55, Z1 - 0.2, W / 2, 0.4, 0.2, "steel"])
-colliders.append([5.9, 1.8, Z1 - 0.3, 0.1, 1.8, 0.1, "steel"])
-for y in (2.9, 3.0):                                                                           # conduit, west wall
-    cyl("steel", (X0 + 0.05, y, Z0 + 0.5), (X0 + 0.05, y, PZ0 - 0.3), 0.022, seg=8)
-for y, r in ((3.7, 0.06), (3.95, 0.04)):                                                       # range: pipes on the south wall
-    cyl("oxide", (RX0, y, RZ1 - 0.15 - r), (RX1, y, RZ1 - 0.15 - r), r)
-
-# range: catwalk along the east wall, reached by a stair flight on the south wall
-CX, CY = CAT
-slab("plate", CX, RX1, CY - 0.05, CY, Z0, RZ1, faces="Yyx")
-slab("steel", CX, CX + 0.1, CY - 0.26, CY - 0.05, Z0, RZ1, collide=False, faces="xXy")
-for z in np.arange(Z0 + 0.7, RZ1, 1.4): slab("steel", CX + 0.1, RX1, CY - 0.19, CY - 0.05, float(z) - 0.04, float(z) + 0.04, collide=False, faces="zZy")
-for z in (-5.3, -1.75, 1.7): slab("steel", CX, CX + 0.14, 0, CY - 0.26, z - 0.07, z + 0.07)
-RAILS = [(Z0, -3.3), (-2.1, -0.7), (0.7, STAIR[2])]            # guard rail, open at the rope and above the jump pad
-for (a, b) in RAILS:
-    n = max(1, round((b - a) / 0.95))
-    for i in range(n + 1): slab("steel", CX + 0.02, CX + 0.07, CY, CY + 1.05, a + (b - a) * i / n - 0.025, a + (b - a) * i / n + 0.025, collide=False)
-    for y in (0.55, 1.05): slab("oxide", CX + 0.02, CX + 0.07, CY + y - 0.025, CY + y + 0.025, a, b, collide=False)
-    colliders.append([CX + 0.045, CY + 0.53, (a + b) / 2, 0.035, 0.53, (b - a) / 2, "steel"])
-sx0, sx1, sz0, sz1 = STAIR
-NSTEP = 15; RISE = CY / NSTEP; RUN = (sx1 - sx0) / NSTEP
-for i in range(NSTEP):
-    slab("plate", sx0 + i * RUN - 0.02, sx0 + (i + 1) * RUN, (i + 1) * RISE - 0.04, (i + 1) * RISE, sz0, sz1, collide=False, faces="YyxX")
-ang = math.atan2(CY, sx1 - sx0); L = math.hypot(CY, sx1 - sx0)
-for z in (sz0 + 0.03, sz1 - 0.03):
-    box("steel", ((sx0 + sx1) / 2 + 0.06, CY / 2 - 0.1, z), (L, 0.22, 0.05), collide=False, rot=ang)
-for y in (0.55, 1.05):
-    box("oxide", ((sx0 + sx1) / 2, CY / 2 + y + 0.06, sz0 + 0.03), (L, 0.05, 0.05), collide=False, rot=ang)
-for i in range(0, NSTEP + 1, 3):
-    x = sx0 + i * RUN; slab("steel", x - 0.025, x + 0.025, i * RISE, i * RISE + 1.12, sz0 + 0.005, sz0 + 0.055, collide=False)
-nrm = (-math.sin(ang), math.cos(ang))
-colliders.append([(sx0 + sx1) / 2 - nrm[0] * 0.1, CY / 2 - nrm[1] * 0.1, (sz0 + sz1) / 2, L / 2, 0.1, (sz1 - sz0) / 2, "plate", ang])
-colliders.append([(sx0 + sx1) / 2 + nrm[0] * 0.55, CY / 2 + nrm[1] * 0.55, sz0 + 0.03, L / 2, 0.55, 0.035, "steel", ang])
-# hidden room doorway: timber frame
-for z in (SD[0] - 0.05, SD[1] + 0.05): slab("planks", RX1 - 0.04, SX0 + 0.04, SY, SD[2] + 0.1, z - 0.05, z + 0.05, collide=False)
-slab("planks", RX1 - 0.04, SX0 + 0.04, SD[2], SD[2] + 0.1, SD[0], SD[1], collide=False)
+# ---- outside: the jetty running out to sea from the doors
+JET = {"x": (-2.0, 2.0), "z": (Z0 - 8.5, Z0 - 0.3)}
+slab("jetty", JET["x"][0], JET["x"][1], -0.12, 0.0, JET["z"][0], JET["z"][1], faces="YxXz")
+# piles: the hut and its deck stand on stilts in the shallows, cross-braced
+for x in (X0 - 0.1, -2.0, 2.0, X1 + 0.1):
+    for z in (Z0 - 1.3, Z0 + 0.1, -1.6, 1.6, Z1 - 0.1):
+        cyl("timber", (x, -2.0, z), (x, -0.1, z), 0.11, seg=10)
+for x in (X0 - 0.1, X1 + 0.1):
+    for za, zb in ((Z0 + 0.1, -1.6), (-1.6, 1.6), (1.6, Z1 - 0.1)):
+        cyl("timber", (x, -0.95, za), (x, -0.2, zb), 0.05, seg=6); cyl("timber", (x, -0.2, za), (x, -0.95, zb), 0.05, seg=6)
+for xa, xb in ((X0 - 0.1, -2.0), (2.0, X1 + 0.1)):
+    cyl("timber", (xa, -0.95, Z0 - 1.3), (xb, -0.2, Z0 - 1.3), 0.05, seg=6); cyl("timber", (xa, -0.2, Z0 - 1.3), (xb, -0.95, Z0 - 1.3), 0.05, seg=6)
+slab("timber", X0 - 0.34, X1 + 0.34, -0.3, -0.12, Z0 - 1.54, Z0 - 1.4, collide=False, faces="xXyz")               # deck fascia
+slab("floor", X0 - 0.3, X1 + 0.3, -0.14, -0.1, Z0 - 1.4, Z1 + 0.2, collide=False, faces="y")                     # underside of the hut floor
+slab("jetty", X0 - 0.3, X1 + 0.3, -0.12, 0.0, Z0 - 1.5, Z0 - 0.3, faces="Yz")                                   # the hut's own deck
+for z in np.arange(JET["z"][0] + 0.2, Z0 - 1.4, 2.05):
+    for x in JET["x"]:
+        cyl("timber", (x, -1.6, float(z)), (x, 0.95, float(z)), 0.09, seg=10)
+        box("timber", (x, 0.96, float(z)), (0.22, 0.04, 0.22), collide=False)
+        colliders.append([x, 0.45, float(z), 0.1, 0.5, 0.1, "wood"])
+# the beacon arch at the jetty's end: two tall posts, a crossbeam with upswept ends, a lantern hung from it
+AZ = JET["z"][0] + 0.2
+for x in JET["x"]:
+    post(x, AZ, 3.15, base=0.9, s=0.16, collide=False)
+    box("timber", (x * 0.86, 2.55, AZ), (0.9, 0.09, 0.09), collide=False, rot=(0.7 if x < 0 else -0.7))
+beam_x(JET["x"][0] - 0.55, JET["x"][1] + 0.55, 3.05, AZ, h=0.2, w=0.16)
+for x in (JET["x"][0] - 0.55, JET["x"][1] + 0.55): box("coral", (x, 3.05, AZ), (0.1, 0.26, 0.22), collide=False)
+for x in JET["x"]: cyl("mat", (x, 0.72, JET["z"][0] + 0.2), (x, 0.72, Z0 - 1.6), 0.025, seg=6)                    # rope rails
+for x in JET["x"]: colliders.append([x, 0.45, (JET["z"][0] + Z0 - 1.5) / 2, 0.06, 0.5, (Z0 - 1.5 - JET["z"][0]) / 2, "wood"])
+colliders.append([0, 0.45, JET["z"][0] - 0.1, 2.2, 0.5, 0.1, "wood"])
+for x, sg in ((X0 - 0.3, -1), (X1 + 0.3, 1)):               # edges of the hut's deck
+    colliders.append([x + sg * 0.1, 0.5, Z0 - 0.9, 0.1, 0.5, 0.7, "wood"])
+    colliders.append([(x + sg * 0.0 + JET["x"][0 if sg < 0 else 1]) / 2, 0.5, Z0 - 1.6, abs(x - JET["x"][0 if sg < 0 else 1]) / 2, 0.5, 0.1, "wood"])
 
 LIGHTS = {
-    "sun": {"dir": [0.36, 0.60, -0.72], "color": [1.0, 0.84, 0.66], "strength": 4.0},
-    "sky": {"color": [0.56, 0.72, 1.0], "strength": 1.15},
-    "skylights": [[-3.3, H - 0.02, 0.2, 1.3, 3.0], [3.3, H - 0.02, 0.2, 1.3, 3.0]],
-    "pendants": [[-2.8, 3.0, -0.9], [2.6, 3.0, 1.3]],
-    "tubes": [[-5.2, 4.2, 3.6], [0.6, 4.2, 3.6], [5.0, 4.2, -3.6], [9.2, 4.2, -3.6], [13.2, 4.2, 0.0]],
-    # wall lamps: x, y, z, facing (+1: the lamp looks down +x)
-    "wall": [[X1, 2.9, 2.6, -1], [X0, 2.9, -1.9, 1], [RX1, 1.95, -0.4, -1], [LX0, 2.5, -0.9, 1], [LX1, 2.5, 1.3, -1], [SX1, 4.3, -4.2, -1]],
-    "fire": [FX, 0.45, fz + 0.2], "tree": [-13.2, 1.9, -3.3],
-    "pendant_power": 330.0, "tube_power": 90.0, "wall_power": 45.0, "fire_power": 240.0, "tree_power": 70.0,
-    "pendant_color": [1.0, 0.72, 0.42], "tube_color": [0.8, 0.92, 1.0], "wall_color": [1.0, 0.62, 0.32], "fire_color": [1.0, 0.46, 0.16], "tree_color": [1.0, 0.7, 0.4],
+    "sun": {"dir": [-0.33, 0.36, -0.87], "color": [1.0, 0.62, 0.36], "strength": 6.0},
+    "sky": {"color": [0.42, 0.6, 0.95], "strength": 1.3},
+    "skylights": [], "tubes": [], "wall": [],
+    # hanging lanterns: x, y of the flame, z
+    "pendants": [[0.0, 2.3, AZ], [-1.3, 2.3, 2.7], [2.6, 2.3, 1.2], [1.0, 2.35, 3.7], [-3.4, 2.3, -3.0]],
+    "pendant_power": 150.0, "tube_power": 0.0, "wall_power": 0.0,
+    "pendant_color": [1.0, 0.62, 0.3], "tube_color": [1, 1, 1], "wall_color": [1, 1, 1],
 }
 PLAN = {
-    "bay": [X0, X1, Z0, Z1, H], "range": [RX0, RX1, Z0, RZ1, H], "lounge": [LX0, LX1, Z0, LZ1, LH], "secret": [SX0, SX1, Z0, SZ1, H, SY],
-    "door": [DZ, DW, DH], "loungeDoor": list(LD), "secretDoor": list(SD), "hole": list(HOLE), "catwalk": [CX, CY], "stair": list(STAIR), "rails": RAILS,
-    "fireplace": [FX, FW, fz, 1.2, 1.0], "mantel": 1.4, "trussZ": list(TRUSS_Z), "trussY": YB,
+    "bay": [X0, X1, Z0, Z1, RH], "eaves": EH, "ridge": RH, "slope": K, "door": [DOOR[0], DOOR[1]], "bar": BAR_Y, "side": SIDE,
+    "dock": [PX0, PX1, PZ0, PH], "steps": [STEP_X[0], STEP_X[1], PZ0 - 0.64, PZ0], "shelf": SHELF, "bench": BEN, "boat": BOAT, "jetty": JET, "frames": list(FRAMES),
 }
+PX_DOCK = [PX0, PX1, PZ0, PH]
+
+
+# ---------------------------------------------------------------------------- painted textures
+def painted(name, size):
+    """Flat, brushy colour: these are painted by hand-rule here, not photographed."""
+    from PIL import Image, ImageDraw, ImageFilter
+    rng = random.Random(hash(name) % 9999); S = size
+    def strokes(im, n, base, var, length, width, ang, alpha=70, hue=0.04):
+        ov = Image.new("RGBA", (S, S), (0, 0, 0, 0)); d = ImageDraw.Draw(ov)
+        for _ in range(n):
+            x, y = rng.uniform(0, S), rng.uniform(0, S); a = ang + rng.gauss(0, 0.06); L = length * rng.uniform(0.4, 1.3) * S / 1024
+            k = 1 + rng.gauss(0, var); c = tuple(int(max(0, min(255, base[i] * k * (1 + rng.gauss(0, hue))))) for i in range(3))
+            dx, dy = math.cos(a) * L / 2, math.sin(a) * L / 2; w = max(1, int(width * rng.uniform(0.5, 1.4) * S / 1024))
+            for ox in (-S, 0, S):
+                for oy in (-S, 0, S):
+                    if -L < x + ox < S + L and -L < y + oy < S + L: d.line([(x + ox - dx, y + oy - dy), (x + ox + dx, y + oy + dy)], fill=c + (alpha,), width=w)
+        return Image.alpha_composite(im.convert("RGBA"), ov).convert("RGB")
+    def planks(base, n, horizontal, gap=(30, 18, 12), var=0.09, grain=1500, joint=True):
+        im = Image.new("RGB", (S, S), base); d = ImageDraw.Draw(im); step = S / n
+        cols = []
+        for i in range(n):
+            k = 1 + rng.gauss(0, var); c = tuple(int(max(0, min(255, base[j] * k * (1 + rng.gauss(0, 0.025))))) for j in range(3)); cols.append(c)
+            d.rectangle([0, i * step, S, (i + 1) * step] if horizontal else [i * step, 0, (i + 1) * step, S], fill=c)
+        im = strokes(im, grain, base, 0.12, 260, 9, 0 if horizontal else math.pi / 2, alpha=46)
+        im = im.filter(ImageFilter.GaussianBlur(S / 700))
+        d = ImageDraw.Draw(im); g = max(2, S // 300)
+        for i in range(n):
+            p = i * step
+            hi = tuple(min(255, int(c * 1.16)) for c in cols[i])
+            if horizontal: d.line([(0, p + g), (S, p + g)], fill=hi, width=max(1, g // 2)); d.line([(0, p), (S, p)], fill=gap, width=g)
+            else:          d.line([(p + g, 0), (p + g, S)], fill=hi, width=max(1, g // 2)); d.line([(p, 0), (p, S)], fill=gap, width=g)
+            if joint:
+                q = rng.uniform(0.1, 0.9) * S
+                if horizontal: d.line([(q, p), (q, p + step)], fill=gap, width=g)
+                else:          d.line([(p, q), (p + step, q)], fill=gap, width=g)
+        return im
+    if name == "planks_h":   im = planks((196, 148, 88), 8, True)
+    elif name == "jetty":    im = planks((150, 112, 80), 8, False, gap=(60, 40, 30), var=0.08)
+    elif name == "boards_v":
+        im = planks((84, 158, 152), 10, False, gap=(26, 52, 54), var=0.1, joint=False)
+        im = strokes(im, 260, (196, 176, 140), 0.1, 90, 14, math.pi / 2, alpha=64)          # paint worn back to the wood
+        im = strokes(im, 200, (60, 128, 128), 0.1, 200, 20, math.pi / 2, alpha=50)
+    elif name == "timber":
+        im = Image.new("RGB", (S, S), (92, 58, 38)); im = strokes(im, 900, (92, 58, 38), 0.2, 300, 10, 0, alpha=80); im = strokes(im, 120, (140, 96, 60), 0.1, 200, 5, 0, alpha=60)
+    elif name == "thatch":
+        im = Image.new("RGB", (S, S), (176, 142, 78)); im = strokes(im, 5200, (186, 150, 84), 0.2, 150, 5, 0, alpha=120, hue=0.06); im = strokes(im, 700, (104, 78, 44), 0.15, 110, 4, 0, alpha=110)
+        im = strokes(im, 500, (226, 196, 120), 0.1, 90, 3, 0, alpha=120)
+    elif name == "limewash":
+        im = Image.new("RGB", (S, S), (232, 220, 196)); im = strokes(im, 500, (232, 220, 196), 0.06, 220, 40, 0.6, alpha=60); im = im.filter(ImageFilter.GaussianBlur(S / 300))
+    elif name == "mat":
+        im = Image.new("RGB", (S, S), (190, 160, 96)); d = ImageDraw.Draw(im); n = 16; st = S / n
+        for j in range(n):
+            for i in range(n):
+                k = 1 + rng.gauss(0, 0.07); c = tuple(int(v * k * (0.9 if (i + j) % 2 else 1.06)) for v in (190, 160, 96))
+                d.rectangle([i * st + 1, j * st + 1, (i + 1) * st - 1, (j + 1) * st - 1], fill=c)
+                if (i + j) % 2: d.line([(i * st + st / 2, j * st + 2), (i * st + st / 2, (j + 1) * st - 2)], fill=tuple(int(v * 0.8) for v in c), width=1)
+                else:           d.line([(i * st + 2, j * st + st / 2), ((i + 1) * st - 2, j * st + st / 2)], fill=tuple(int(v * 0.8) for v in c), width=1)
+        im = im.filter(ImageFilter.GaussianBlur(S / 900))
+    elif name == "coral":
+        im = Image.new("RGB", (S, S), (214, 86, 62)); im = strokes(im, 500, (214, 86, 62), 0.1, 260, 14, 0, alpha=70); im = strokes(im, 60, (150, 100, 70), 0.1, 60, 6, 0, alpha=70)
+    elif name == "hullpaint":
+        im = Image.new("RGB", (S, S), (234, 226, 204)); im = strokes(im, 500, (234, 226, 204), 0.06, 300, 16, 0, alpha=70); im = strokes(im, 40, (150, 130, 100), 0.1, 80, 4, 0, alpha=60)
+        d = ImageDraw.Draw(im)
+        for i in range(5): d.line([(0, i * S / 5), (S, i * S / 5)], fill=(150, 138, 118), width=max(2, S // 256))      # strakes
+    else: raise KeyError(name)
+    path = os.path.join(PAINT, name + ".png"); im.save(path); return path
+
+PAINTED = {tex: painted(tex, size) for (tex, _, size) in {v for v in MATS.values()}}
 
 # ---------------------------------------------------------------------------- blender scene
 def g2b(p): return (p[0], -p[2], p[1])
@@ -339,10 +452,9 @@ for mat, g in geo.items():
     m = bpy.data.materials.new(mat); m.use_nodes = True
     nt = m.node_tree; b = nt.nodes["Principled BSDF"]
     tex = nt.nodes.new("ShaderNodeTexImage")
-    src = os.path.join(HERE, "src_tex", MATS[mat][0])
-    tex.image = bpy.data.images.load(os.path.join(src, "diff.jpg"))
+    tex.image = bpy.data.images.load(PAINTED[MATS[mat][0]])
     uvn = nt.nodes.new("ShaderNodeUVMap"); uvn.uv_map = "uv"; nt.links.new(uvn.outputs[0], tex.inputs[0])
-    nt.links.new(tex.outputs[0], b.inputs["Base Color"]); b.inputs["Roughness"].default_value = 0.85
+    nt.links.new(tex.outputs[0], b.inputs["Base Color"]); b.inputs["Roughness"].default_value = 0.95
     me.materials.append(m)
     ob = bpy.data.objects.new(mat, me); sc.collection.objects.link(ob); mesh_objs[mat] = ob
     g["vn"] = np.array(g["nor"])
@@ -379,12 +491,10 @@ def bake():
         o = lamp("pendant", p, LIGHTS["pendant_power"], LIGHTS["pendant_color"], type="SPOT", spot_size=math.radians(140), spot_blend=0.6, shadow_soft_size=0.12); dyn.append(o)
     for p in LIGHTS["wall"]:
         dyn.append(lamp("wall", (p[0] + 0.2 * p[3], p[1], p[2]), LIGHTS["wall_power"], LIGHTS["wall_color"], shadow_soft_size=0.08))
-    dyn.append(lamp("fire", LIGHTS["fire"], LIGHTS["fire_power"], LIGHTS["fire_color"], shadow_soft_size=0.25))
-    dyn.append(lamp("tree", LIGHTS["tree"], LIGHTS["tree_power"], LIGHTS["tree_color"], shadow_soft_size=0.9))
     for p in LIGHTS["tubes"]:
         dyn.append(lamp("tube", p, LIGHTS["tube_power"], LIGHTS["tube_color"], shadow_soft_size=0.3))
     for (x, y, z, w_, l_) in LIGHTS["skylights"]:
-        o = lamp("skylight", (x, y, z), 230.0, (0.72, 0.84, 1.0), type="AREA", shape="RECTANGLE", size=w_, size_y=l_); stat.append(o)
+        o = lamp("skylight", (x, y, z), 150.0, (0.66, 0.8, 1.0), type="AREA", shape="RECTANGLE", size=w_, size_y=l_); stat.append(o)
     imgs = {}
     for name in ("ind", "dir"):
         imgs[name] = bpy.data.images.new("lm_" + name, LM, LM, float_buffer=True, alpha=False)
@@ -430,7 +540,7 @@ ps = np.empty(len(me.polygons), dtype=np.int32); me.polygons.foreach_get("loop_s
 # flat normals from geometry (boxes) but smooth for pipes: reuse authoring normals by nearest match is overkill;
 # polygons are triangles here, loops are unique corners
 blob = bytearray(); man = {"meshes": {}, "colliders": colliders, "lights": LIGHTS, "lightmap": {"file": "lightmap.webp", "range": RANGE},
-                           "size": [W, H, D], "windows": WINS, "dock": [PX0, PX1, PZ0, PH], "door": [DZ, DW, DH], "plan": PLAN, "inner": {}}
+                           "size": [W, H, D], "windows": WINS, "dock": PX_DOCK, "plan": PLAN, "inner": {}}
 def push(a):
     while len(blob) % 4: blob.append(0)
     o = len(blob); blob.extend(a.tobytes()); return o
@@ -456,7 +566,7 @@ for mi, m in enumerate(me.materials):
     man["meshes"][m.name] = {"nv": len(P), "ni": len(inv), "mn": mn.round(5).tolist(), "ext": ext.round(5).tolist(),
                              "umn": umn.round(5).tolist(), "uext": uext.round(5).tolist(),
                              "pos": push(q), "nor": push(qn), "uv": push(qu), "uv2": push(ql), "idx": push(inv.astype(np.uint32)),
-                             "tex": "room_" + m.name}
+                             "tex": "room_" + ALIAS.get(m.name, m.name)}
 json.dump(man, open(os.path.join(OUT, "room.raw.json"), "w"))
 open(os.path.join(OUT, "room.raw.bin"), "wb").write(blob)
 
@@ -466,12 +576,11 @@ if "--notex" not in argv:
         im = Image.open(src).convert("RGB")
         if im.size[0] != size: im = im.resize((size, size), Image.LANCZOS)
         im.save(dst, "WEBP", quality=q, method=6)
+    flat_n = Image.new("RGB", (8, 8), (128, 128, 255)); flat_a = Image.new("RGB", (8, 8), (255, 235, 0))
     for mat, (tid, _, size) in MATS.items():
-        for k, f, q in (("d", "diff", 88), ("n", "nor", 90), ("a", "arm", 86)):
-            conv(os.path.join(HERE, "src_tex", tid, f + ".jpg"), os.path.join(OUT, "tex", f"room_{mat}_{k}.webp"), size, q)
-    for name, (tid, size) in EXTRA.items():
-        for k, f, q in (("d", "diff", 86), ("n", "nor", 88), ("a", "arm", 84)):
-            conv(os.path.join(HERE, "src_tex", tid, f + ".jpg"), os.path.join(OUT, "tex", f"x_{name}_{k}.webp"), size, q)
+        if mat in ALIAS: continue
+        Image.open(PAINTED[tid]).save(os.path.join(OUT, "tex", f"room_{mat}_d.webp"), "WEBP", quality=90, method=6)
+        flat_n.save(os.path.join(OUT, "tex", f"room_{mat}_n.webp"), "WEBP", lossless=True); flat_a.save(os.path.join(OUT, "tex", f"room_{mat}_a.webp"), "WEBP", lossless=True)
     for cls, (tid, size) in INNER.items():
         for k, f, q in (("d", "diff", 86), ("n", "nor", 88)):
             conv(os.path.join(HERE, "src_tex", tid, f + ".jpg"), os.path.join(OUT, "tex", f"inner_{cls}_{k}.webp"), size, q)

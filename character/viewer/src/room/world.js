@@ -246,7 +246,7 @@ export class World {
       if (e.hp <= 0 && e.fuse == null) { e.fuse = this.time + 0.06 + Math.random() * 0.22; this.fuses.push(e); }
       return false;
     }
-    if (t.jet && !e.jet && J > 30) { e.jet = 2.4; this.jets.push(e); this.fx.audio.hiss?.(point); }
+    if (t.jet && !e.jet && J > 30) { e.jet = 2.4; this.jets.push(e); }
     if (!all && !isFinite(t.tough)) { if (t.dent && J > dentJ) this.dent(e, point, dir, J); return false; }
     if (e.pcs.length === 1) return false;
     const hit = this.toLocal(e, point, new THREE.Vector3());
@@ -293,7 +293,6 @@ export class World {
   strike(e, point, J, dir, push = 8) {
     if (this.damage(e, point, J, dir) || e.dead) return true;
     e.body.applyImpulseAtPoint(v1.copy(dir).multiplyScalar(Math.min(J, e.mass * push)), point, true);
-    this.fx.audio.impact(e.sound, Math.min(1, J / 80), point);
     if (e.sound === 'metal' || e.sound === 'drum') this.fx.sparks(point, dir, 5);
     return false;
   }
@@ -340,7 +339,7 @@ export class World {
       const dir = new THREE.Vector3().subVectors(pos, pt); if (dir.lengthSq() < 1e-6) dir.set(0, 1, 0); dir.normalize();
       const point = pt.clone();
       if (this.time < 0.3 || this.time < e.immune || e.held || !this.damage(e, point, J * 0.8, dir, { contact: true, other })) {
-        if (this.time > 0.3 && this.time - this.lastSound > 0.03 && J > e.mass * 0.9) { this.lastSound = this.time; this.fx.audio.impact(e.sound, Math.min(1, J / (e.mass * 6 + 4)), point); if (J > 12) this.fx.dust(point, 2, [0.6, 0.58, 0.54], 0.2); }
+        if (this.time > 0.3 && this.time - this.lastSound > 0.03 && J > e.mass * 0.9) { this.lastSound = this.time; if (J > 12) this.fx.dust(point, 2, [0.6, 0.58, 0.54], 0.2); }
       }
     }
     this.queue.length = 0;

@@ -1,4 +1,4 @@
-// Effects: pooled particles, floor decals, shock rings, light flashes, camera shake and synthesised impact sounds.
+// Effects: pooled particles, floor decals, shock rings, light flashes, camera shake.
 import * as THREE from 'three';
 import { decalTextures } from './decals.js';
 
@@ -41,61 +41,10 @@ class Particles {
   }
 }
 
-class Audio {
-  constructor() { this.ctx = null; this.muted = false; this.listener = new THREE.Vector3(); this.count = 0; this.windowT = 0; }
-  unlock() {
-    if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {}); return; }
-    try {
-      const C = window.AudioContext || window.webkitAudioContext; if (!C) return;
-      const ctx = this.ctx = new C(); this.out = ctx.createDynamicsCompressor(); this.gain = ctx.createGain(); this.gain.gain.value = 0.55; this.out.connect(this.gain); this.gain.connect(ctx.destination);
-      // the bay answers back: a short synthetic hall on everything
-      const rl = Math.floor(ctx.sampleRate * 1.7), ir = ctx.createBuffer(2, rl, ctx.sampleRate);
-      for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); let lp = 0; for (let i = 0; i < rl; i++) { const t = i / rl; lp += ((Math.random() * 2 - 1) - lp) * (0.75 - 0.6 * t); d[i] = lp * Math.pow(1 - t, 2.6) * (i < 400 ? i / 400 : 1); } }
-      const conv = ctx.createConvolver(), wet = ctx.createGain(); conv.buffer = ir; wet.gain.value = 0.5; this.out.connect(conv); conv.connect(wet); wet.connect(this.gain);
-      const len = ctx.sampleRate * 1.5, buf = this.noise = ctx.createBuffer(1, len, ctx.sampleRate), d = buf.getChannelData(0); for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
-      // a quiet room tone so the space does not feel dead
-      const hum = ctx.createOscillator(), hg = ctx.createGain(); hum.type = 'sawtooth'; hum.frequency.value = 50; const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 140; hg.gain.value = 0.012; hum.connect(lp); lp.connect(hg); hg.connect(this.out); hum.start();
-    } catch { this.ctx = null; }
-  }
-  setMuted(m) { this.muted = m; if (this.gain) this.gain.gain.value = m ? 0 : 0.55; }
-  budget() { const t = this.ctx.currentTime; if (t - this.windowT > 0.1) { this.windowT = t; this.count = 0; } return this.count++ < 7; }
-  vol(pos, v) { if (!pos) return v; const d = pos.distanceTo(this.listener); return v / (1 + d * d * 0.03); }
-  burst(freq, q, dur, vol, type = 'bandpass', delay = 0, sweep = 1) {
-    const c = this.ctx, t = c.currentTime + delay, s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
-    s.buffer = this.noise; s.loop = true; s.playbackRate.value = 0.7 + Math.random() * 0.6; f.type = type; f.frequency.setValueAtTime(freq, t); if (sweep !== 1) f.frequency.exponentialRampToValueAtTime(Math.max(30, freq * sweep), t + dur); f.Q.value = q;
-    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol, t + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    s.connect(f); f.connect(g); g.connect(this.out); s.start(t, Math.random()); s.stop(t + dur + 0.05);
-  }
-  tone(freq, dur, vol, type = 'sine', sweep = 1, delay = 0) {
-    const c = this.ctx, t = c.currentTime + delay, o = c.createOscillator(), g = c.createGain();
-    o.type = type; o.frequency.setValueAtTime(freq, t); if (sweep !== 1) o.frequency.exponentialRampToValueAtTime(Math.max(20, freq * sweep), t + dur);
-    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol, t + 0.005); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    o.connect(g); g.connect(this.out); o.start(t); o.stop(t + dur + 0.05);
-  }
-  // k = 0..1 strength
-  impact(kind, k, pos, broke = false) {
-    if (!this.ctx || this.muted || !this.budget()) return;
-    const v = this.vol(pos, 0.25 + 0.75 * k), r = 0.85 + Math.random() * 0.3;
-    if (kind === 'wood') { this.burst(900 * r, 1.2, 0.09 + 0.1 * k, v * 0.9); this.tone(150 * r, 0.12, v * 0.5, 'triangle', 0.6); if (broke) for (let i = 0; i < 4; i++) this.burst((1400 + Math.random() * 2200), 3, 0.05, v * 0.5, 'bandpass', 0.02 + i * 0.03 * Math.random() + i * 0.02); }
-    else if (kind === 'glass' || kind === 'ceramic') { const hi = kind === 'glass' ? 1 : 0.55; if (broke) { this.burst(6500 * hi, 0.8, 0.35, v * 0.7, 'highpass'); for (let i = 0; i < 5; i++) this.tone((2200 + Math.random() * 5200) * hi, 0.12 + Math.random() * 0.25, v * 0.16, 'sine', 1, Math.random() * 0.16); } else { this.tone(2600 * hi * r, 0.2, v * 0.3); this.burst(4000 * hi, 2, 0.04, v * 0.4); } }
-    else if (kind === 'metal') { for (const m of [1, 2.76, 5.4]) this.tone(310 * r * m, 0.5 / m + 0.15, v * 0.22 / m, 'sine'); this.burst(2600, 1.5, 0.05, v * 0.5); }
-    else if (kind === 'drum') { for (const m of [1, 1.59, 2.14, 2.9]) this.tone(92 * r * m, 0.7 / m + 0.2, v * 0.32 / m, 'sine'); this.burst(500, 1, 0.07, v * 0.6); }
-    else if (kind === 'stone') { this.burst(420 * r, 0.9, 0.16, v, 'lowpass'); this.tone(80 * r, 0.14, v * 0.6, 'sine', 0.5); if (broke) this.burst(1800, 1, 0.25, v * 0.35); }
-    else { this.burst(300 * r, 0.8, 0.12, v * 0.7, 'lowpass'); }
-  }
-  whoosh(k = 1) { if (!this.ctx || this.muted) return; this.burst(500, 1.4, 0.28, 0.22 * k, 'bandpass', 0, 3.2); }
-  slam() { if (!this.ctx || this.muted) return; this.tone(70, 0.7, 1.0, 'sine', 0.4); this.burst(160, 0.7, 0.5, 0.9, 'lowpass'); this.burst(1200, 0.8, 0.25, 0.3); }
-  blast() { if (!this.ctx || this.muted) return; this.tone(240, 0.5, 0.5, 'sawtooth', 0.25); this.burst(900, 0.9, 0.4, 0.5, 'bandpass', 0, 0.3); this.tone(1400, 0.25, 0.15, 'square', 0.3); }
-  charge() { if (!this.ctx || this.muted) return; this.tone(180, 0.45, 0.16, 'sawtooth', 3.4); }
-  boom(pos) { if (!this.ctx || this.muted) return; const v = this.vol(pos, 1.3); this.tone(55, 1.3, v, 'sine', 0.45); this.burst(110, 0.5, 1.4, v, 'lowpass'); this.burst(700, 0.6, 0.6, v * 0.5, 'bandpass', 0, 0.3); this.burst(3000, 0.7, 0.2, v * 0.3, 'highpass'); }
-  hiss() { if (!this.ctx || this.muted) return; this.burst(5200, 0.6, 0.3, 0.12, 'highpass'); }
-  step(k = 1) { if (!this.ctx || this.muted) return; this.burst(180 + Math.random() * 60, 0.9, 0.07, 0.1 * k, 'lowpass'); }
-}
-
 export class Fx {
   constructor(scene) {
     this.scene = scene; this.dustP = new Particles(scene, 1400, false); this.glowP = new Particles(scene, 900, true);
-    this.audio = new Audio(); this.trauma = 0; this.hitstopT = 0; this.slowT = 0;
+    this.trauma = 0; this.hitstopT = 0; this.slowT = 0;
     const tex = decalTextures(); this.decals = []; this.decalI = 0;
     for (let i = 0; i < 14; i++) {
       const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: tex.crack, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 - i * 0.2, polygonOffsetUnits: -2, toneMapped: true }));
@@ -170,7 +119,6 @@ export class Fx {
 
   jet(p, dir) {
     for (let i = 0; i < 3; i++) this.dustP.emit(p, { x: dir.x * 7 + rnd(1.2), y: dir.y * 7 + rnd(1.2), z: dir.z * 7 + rnd(1.2) }, [0.9, 0.92, 0.95], 0.22, 0.12 + Math.random() * 0.1, 1.1 + Math.random() * 0.8, -0.2, 2.6, 0.9);
-    if (Math.random() < 0.3) this.audio.hiss();
   }
   breakFx(p, dir, mat, k, parts) {
     const n = Math.min(26, 5 + parts * 2);
@@ -178,7 +126,6 @@ export class Fx {
     this.dust(p, Math.round(4 + 7 * k), mat.dust, 0.35 + 0.3 * k, 0.6, mat.sound === 'glass' ? 0.2 : 0.55);
     if (mat.sound === 'glass') this.sparks(p, dir, 10, [0.8, 1, 0.95], 3);
     if (mat.sound === 'metal') this.sparks(p, dir, 12);
-    this.audio.impact(mat.sound, 0.5 + 0.5 * k, p, true);
   }
   explosion(p, radius) {
     for (let i = 0; i < 46; i++) { const a = Math.random() * 6.3, e = Math.random() * 1.4 - 0.2, s = 2 + Math.random() * 7; this.glowP.emit(p, { x: Math.cos(a) * Math.cos(e) * s, y: Math.sin(e) * s + 1.5, z: Math.sin(a) * Math.cos(e) * s }, [1, 0.45 + Math.random() * 0.3, 0.1], 0.9, 0.5 + Math.random() * 0.7, 0.35 + Math.random() * 0.45, -2.5, 3.2, 1.4); }
@@ -187,8 +134,7 @@ export class Fx {
     this.dust({ x: p.x, y: 0.1, z: p.z }, 26, [0.5, 0.47, 0.43], 1.6, 0.5, 0.9);
     this.ring(new THREE.Vector3(p.x, 0.06, p.z), 0.3, radius * 1.15, 0.45, 0xffb060);
     this.flash(new THREE.Vector3(p.x, p.y + 0.7, p.z), 0xffa860, 42, 0.38);
-    this.decal(p, 3.4, 'scorch');
-    this.audio.boom(p); this.shake(0.9); this.slowmo(0.28);
+    this.decal(p, 3.4, 'scorch'); this.shake(0.9); this.slowmo(0.28);
   }
 
   update(dt, real, scale) {

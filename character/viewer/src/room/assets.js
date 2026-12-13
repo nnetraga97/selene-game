@@ -66,6 +66,9 @@ export class Assets {
     if (d.a) { const a = this.tex(d.a); m.roughnessMap = a; m.metalnessMap = a; m.aoMap = a; m.aoMapIntensity = 0.8; }
     if (d.e) { m.emissiveMap = this.tex(d.e, { srgb: true }); m.emissive.set(0xffffff); m.emissiveIntensity = 3; }
     if (d.alpha) { m.alphaTest = 0.5; m.side = THREE.DoubleSide; }
+    // scans are darker and noisier than the painted room: lift and warm the albedo and calm the surface detail so they sit in it
+    if (d.d && !(d.glass || glass)) { m.normalScale.multiplyScalar(0.55); m.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+      { vec3 k = pow(diffuseColor.rgb, vec3(0.72)); float l = dot(k, vec3(0.3, 0.59, 0.11)); diffuseColor.rgb = mix(vec3(l), k, 1.25) * vec3(1.12, 1.02, 0.94); }`); }; m.customProgramCacheKey = () => 'lift'; }
     if (d.glass || glass) { m.transparent = true; m.opacity = 0.42; m.roughness = 0.08; m.metalness = 0; m.roughnessMap = m.metalnessMap = m.aoMap = null; m.depthWrite = false; }
     m.envMapIntensity = env;
     return m;
