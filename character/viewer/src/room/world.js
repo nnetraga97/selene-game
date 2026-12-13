@@ -35,6 +35,14 @@ export const TUNE = {
   crate_a: { mass: 16, collider: 'box' }, crate_b: { mass: 9, collider: 'box' }, crate_mil: { mass: 20, collider: 'box' }, wine_barrel: { mass: 32 }, bench: { mass: 24 }, table: { mass: 16 }, desk: { mass: 34, collider: 'box' }, ptable: { mass: 38 },
   chair: { mass: 5 }, pstool: { mass: 3.5 }, stool: { mass: 3.5 }, bookshelf: { mass: 40 }, bucket: { mass: 2.5 },
   pcrate_a: { collider: 'box', mass: 1.6, tough: 34, sound: 'soft', dust: [0.6, 0.15, 0.15] }, pcrate_b: { collider: 'box', mass: 1.8, tough: 34, sound: 'soft', dust: [0.8, 0.8, 0.8] }, carton: { mass: 3, collider: 'box' },
+  sofa: { mass: 45 }, armchair: { mass: 28 }, rocker: { mass: 9 }, gclock: { mass: 40 }, cabinet: { mass: 70 }, drawers: { mass: 45 }, rtable: { mass: 30 }, wlantern: { mass: 2 },
+  mclock: { mass: 3, collider: 'box' }, lantern: { mass: 1.2 }, candles: { mass: 1 }, book_a: { mass: 0.7, collider: 'box', sound: 'soft', dent: false }, book_b: { mass: 0.5, collider: 'box', sound: 'soft', dent: false }, book_c: { mass: 0.5, collider: 'box', sound: 'soft', dent: false },
+  duck: { mass: 0.3, sound: 'soft', dent: false, rest: 0.5 }, tv: { mass: 12 }, radio: { mass: 6, collider: 'box' }, axe: { mass: 2 }, horse: { mass: 1.5 }, stove: { mass: 30 },
+  present_a: { mass: 2.5, collider: 'box', tough: 18 }, present_b: { mass: 3, collider: 'box', tough: 18 }, present_c: { mass: 1.5, collider: 'box', tough: 14 }, present_d: { mass: 6, collider: 'box', tough: 22 },
+  candy: { mass: 0.25, dust: [0.95, 0.7, 0.7] }, candy_big: { mass: 14, tough: 6, shatter: 10, dust: [0.95, 0.7, 0.7] }, board: { mass: 2.2, collider: 'box' },
+  bauble_r: { mass: 0.15, tough: 0.5, shatter: 0.6, sound: 'glass', dust: [0.8, 0.2, 0.2] }, bauble_g: { mass: 0.15, tough: 0.5, shatter: 0.6, sound: 'glass', dust: [0.9, 0.7, 0.3] }, bauble_b: { mass: 0.15, tough: 0.5, shatter: 0.6, sound: 'glass', dust: [0.3, 0.4, 0.9] },
+  train_loco: { mass: 3, dent: false }, train_tender: { mass: 2.4, dent: false }, train_gifts: { mass: 2.4, dent: false }, train_cab: { mass: 2.4, dent: false },
+  football: { mass: 0.45, rest: 0.72, dent: false, sound: 'soft', friction: 0.6 }, snowball: { mass: 0.3, tough: 0.6, shatter: 0.8, sound: 'soft', dust: [1.5, 1.55, 1.6] }, snowman: { mass: 40, tough: 4, shatter: 7, sound: 'soft', dust: [1.5, 1.55, 1.6] },
   vase_a: { mass: 1.6 }, vase_b: { mass: 2.2 }, vase_c: { mass: 1.2 }, jug: { mass: 0.8 }, pot: { mass: 1.4 }, bottle_a: { mass: 1.1 }, bottle_b: { mass: 1.1 }, bottle_c: { mass: 1.2 },
 };
 
@@ -48,7 +56,7 @@ export class World {
     this.fixed = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
     this.debris = []; this.dying = []; this.fuses = []; this.jets = [];
     this.stats = { total: 0, wrecked: 0 };
-    this.queue = []; this.lastSound = 0; this.onDetonate = () => {}; this.onLose = () => {}; this.onScore = () => {};
+    this.queue = []; this.lastSound = 0; this.onDetonate = () => {}; this.onLose = () => {}; this.onScore = () => {}; this.onBreak = () => {};
     for (const def of Object.values(assets.props)) this.prepare(def);
   }
 
@@ -116,7 +124,7 @@ export class World {
     if (!def) throw new Error('unknown prop ' + key);
     const pcs = o.pieces || def.pieces.map((_, i) => i), all = pcs.length === def.pieces.length, intact = all && o.intact !== false;
     const pos = o.pos || new THREE.Vector3(), quat = o.quat || new THREE.Quaternion();
-    const desc = R.RigidBodyDesc.dynamic().setTranslation(pos.x, pos.y, pos.z).setRotation(quat).setLinearDamping(0.05).setAngularDamping(0.3);
+    const desc = (o.fixed ? R.RigidBodyDesc.fixed() : R.RigidBodyDesc.dynamic()).setTranslation(pos.x, pos.y, pos.z).setRotation(quat).setLinearDamping(0.05).setAngularDamping(0.3);
     if (o.linvel) desc.setLinvel(o.linvel.x, o.linvel.y, o.linvel.z);
     if (o.angvel) desc.setAngvel(o.angvel);
     const body = this.world.createRigidBody(desc);
@@ -134,6 +142,7 @@ export class World {
     const boxOf = (b, m) => { const s = b.getSize(v1), c = b.getCenter(v2); finish(R.ColliderDesc.cuboid(Math.max(s.x / 2, 0.005), Math.max(s.y / 2, 0.005), Math.max(s.z / 2, 0.005)).setTranslation(c.x, c.y, c.z), m); };
     const shape = intact ? (t.collider || def.collider) : null;
     if (shape === 'box') boxOf(bb, mass);
+    else if (shape === 'ball') finish(R.ColliderDesc.ball(Math.max(size.x, size.z) / 2).setTranslation(centre.x, centre.y, centre.z), mass);
     else if (shape === 'cyl') {
       const r = Math.max(size.x, size.z) / 2, flat = size.y < r;      // tyres lie flat, drums stand
       finish(R.ColliderDesc.roundCylinder(size.y / 2 - 0.02, r - 0.02, 0.02).setTranslation(centre.x, centre.y, centre.z), mass); void flat;
@@ -153,12 +162,26 @@ export class World {
     this.scene.add(obj);
     const e = { def, tune: t, pcs, body, obj, kind: o.kind || def.key, gen: o.gen || 0, mass, born: this.time, immune: this.time + (o.immune ?? 0), debris: isDebris, dead: false,
       radius: size.length() / 2, centre, explosive: intact && t.explosive ? t.explosive : null, hp: t.explosive ? t.explosive.hp : 0, counted: !!o.counted, intact,
-      sp: 0, sp1: 0, p0: pos.clone(), p1: pos.clone(), q0: quat.clone(), q1: quat.clone(), tick: -1, maxDim, held: false, sound: t.sound, ownGeo: !(all && intact) && !single, dents: 0 };
+      sp: 0, sp1: 0, p0: pos.clone(), p1: pos.clone(), q0: quat.clone(), q1: quat.clone(), tick: -1, maxDim, held: false, sound: t.sound, ownGeo: !(all && intact) && !single, dents: 0, fixed: !!o.fixed };
     this.ents.set(body.handle, e);
     if (e.counted) this.stats.total++;
     if (single && !all && !o.keep) { this.debris.push(e); this.trim(); }
     return e;
   }
+
+  // Something that can be hit but is not a prop: a target, a dummy, a switch. onHit(J, point, dir, opts) gets every blow.
+  addProxy({ pos, quat, half, radius, onHit, kind = 'proxy', kinematic = false, sound = 'soft' }) {
+    const R = this.R, desc = (kinematic ? R.RigidBodyDesc.kinematicPositionBased() : R.RigidBodyDesc.fixed()).setTranslation(pos.x, pos.y, pos.z); if (quat) desc.setRotation(quat);
+    const body = this.world.createRigidBody(desc);
+    const cd = (half ? R.ColliderDesc.cuboid(half[0], half[1], half[2]) : R.ColliderDesc.ball(radius)).setCollisionGroups(GROUPS.prop).setFriction(0.6).setRestitution(0.2).setActiveEvents(R.ActiveEvents.CONTACT_FORCE_EVENTS).setContactForceEventThreshold(40);
+    this.world.createCollider(cd, body);
+    const r = half ? Math.hypot(half[0], half[1], half[2]) : radius, q = quat ? new THREE.Quaternion(quat.x, quat.y, quat.z, quat.w) : new THREE.Quaternion();
+    const e = { def: null, tune: CLS.static, pcs: [], body, obj: new THREE.Object3D(), kind, gen: 0, mass: 0, born: this.time, immune: 0, debris: false, dead: false, radius: r, centre: new THREE.Vector3(), explosive: null, hp: 0, counted: false, intact: true,
+      sp: 0, sp1: 0, p0: pos.clone(), p1: pos.clone(), q0: q.clone(), q1: q.clone(), tick: -1, maxDim: r * 2, held: false, sound, ownGeo: false, dents: 0, proxy: true, onHit };
+    this.ents.set(body.handle, e); return e;
+  }
+  // a fixed prop comes loose
+  release(e) { if (e.dead || !e.fixed) return; e.fixed = false; e.body.setBodyType(this.R.RigidBodyType.Dynamic, true); e.body.wakeUp(); }
 
   remove(e) {
     if (e.dead) return; e.dead = true;
@@ -213,9 +236,10 @@ export class World {
   }
 
   // Apply damage J (N s) at a world point. Returns true if something broke.
-  damage(e, point, J, dir, { all = false, contact = false } = {}) {
+  damage(e, point, J, dir, { all = false, contact = false, other = null } = {}) {
     const dentJ = contact ? Math.max(14, e.mass * 3) : 14;
     if (e.dead) return false;
+    if (e.onHit) { const r = e.onHit(J, point, dir, { all, contact, other }); if (r === 'stop') return true; if (e.proxy || e.dead) return false; }
     const t = e.tune, def = e.def;
     if (e.explosive) {
       e.hp -= J; if (t.dent !== false && J > dentJ) this.dent(e, point, dir, J);
@@ -258,6 +282,7 @@ export class World {
       c.body.applyImpulseAtPoint(v1.copy(dir).multiplyScalar(Math.min(J * 0.3, c.mass * 3)), point, true);
     }
     if (e.counted) { this.stats.wrecked++; this.onScore(e); }
+    this.onBreak(e, point, dir);
     if (t.burst) this.fx.dust(point, 46, t.burst, 0.9, 1.6, 1.3);
     this.fx.breakFx(point, dir, t, Math.min(1, J / 150), n);
     this.remove(e);
@@ -314,7 +339,7 @@ export class World {
       const pos = this.position(e, v3); if (!pt || pt.distanceTo(pos) > e.radius * 1.5 + 0.2) pt = v2.copy(pos);
       const dir = new THREE.Vector3().subVectors(pos, pt); if (dir.lengthSq() < 1e-6) dir.set(0, 1, 0); dir.normalize();
       const point = pt.clone();
-      if (this.time < 0.3 || this.time < e.immune || e.held || !this.damage(e, point, J * 0.8, dir, { contact: true })) {
+      if (this.time < 0.3 || this.time < e.immune || e.held || !this.damage(e, point, J * 0.8, dir, { contact: true, other })) {
         if (this.time > 0.3 && this.time - this.lastSound > 0.03 && J > e.mass * 0.9) { this.lastSound = this.time; this.fx.audio.impact(e.sound, Math.min(1, J / (e.mass * 6 + 4)), point); if (J > 12) this.fx.dust(point, 2, [0.6, 0.58, 0.54], 0.2); }
       }
     }

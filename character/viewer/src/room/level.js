@@ -20,13 +20,15 @@ export function buildLevel(scene, world, assets, fx, quality) {
     mat.lightMap = lightmap; mat.lightMapIntensity = room.lightmap.range; mat.aoMapIntensity = 0.5;
     if (name === 'floor') { mat.envMapIntensity = 0.5; mat.normalScale.setScalar(1.3); }
     if (name === 'roof') mat.side = THREE.DoubleSide;
+    if (name === 'woodfloor') { mat.envMapIntensity = 0.45; mat.color.setRGB(0.82, 0.74, 0.66); }
+    if (name === 'planks') mat.color.setRGB(0.62, 0.5, 0.42);
+    if (name === 'plaster') mat.color.setRGB(0.93, 0.88, 0.8);
     const mesh = new THREE.Mesh(g, mat); mesh.receiveShadow = true; mesh.castShadow = !['floor', 'roof', 'paint', 'shutter', 'plate'].includes(name);
     mesh.matrixAutoUpdate = false; statics.add(mesh);
   }
-  for (const [cx, cy, cz, hx, hy, hz] of room.colliders) world.addStatic(hx, hy, hz, cx, cy, cz);
+  for (const [cx, cy, cz, hx, hy, hz, , rot] of room.colliders) world.addStatic(hx, hy, hz, cx, cy, cz, rot ? new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), rot) : undefined);
 
   // ---- daylight: glazing, skylights -------------------------------------------------------------------
-  const win = room.windows;
   const paneTex = (() => {
     const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d');
     const gr = g.createLinearGradient(0, 0, 0, 256); gr.addColorStop(0, '#ffffff'); gr.addColorStop(0.7, '#e9eef2'); gr.addColorStop(1, '#b9c0c4'); g.fillStyle = gr; g.fillRect(0, 0, 256, 256);
@@ -34,10 +36,22 @@ export function buildLevel(scene, world, assets, fx, quality) {
     g.strokeStyle = 'rgba(40,45,50,0.16)'; g.lineWidth = 1; for (let i = 0; i <= 16; i++) { g.beginPath(); g.moveTo(i * 16, 0); g.lineTo(i * 16, 256); g.moveTo(0, i * 16); g.lineTo(256, i * 16); g.stroke(); }
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(4, 3); return t;
   })();
-  const glow = new THREE.MeshBasicMaterial({ map: paneTex, color: new THREE.Color(3.4, 3.5, 3.7), fog: false });
   const sky = new THREE.MeshBasicMaterial({ map: paneTex, color: new THREE.Color(2.6, 2.9, 3.3), fog: false });
   const addS = (geo, m, x, y, z, rot) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); if (rot) o.rotation.set(...rot); o.matrixAutoUpdate = false; o.updateMatrix(); statics.add(o); return o; };
-  for (const x of win.xs) addS(new THREE.PlaneGeometry(win.w, win.y1 - win.y0), glow, x, (win.y0 + win.y1) / 2, Z0 - 0.17);
+  const SNOW = `float hash(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
+    float flakes(vec2 uv,float t,float sc,float sp){ uv=uv*sc; uv.y+=t*sp; uv.x+=sin(uv.y*0.7+t*0.4)*0.35; vec2 i=floor(uv),f=fract(uv)-0.5; float h=hash(i); vec2 o=(vec2(h,fract(h*17.3))-0.5)*0.6; float d=length(f-o); return smoothstep(0.07+0.06*fract(h*7.1),0.0,d)*step(0.35,h); }`;
+  const paneMat = new THREE.ShaderMaterial({ fog: false, uniforms: { uT: { value: 0 }, uMap: { value: paneTex }, uSize: { value: new THREE.Vector2(1, 1) } },
+    vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
+    fragmentShader: `uniform float uT; uniform sampler2D uMap; uniform vec2 uSize; varying vec2 vUv; ${SNOW}
+      void main(){ vec2 m=vUv*uSize; vec3 skyc=mix(vec3(1.0,0.86,0.72),vec3(0.62,0.76,1.0),smoothstep(0.0,0.75,vUv.y))*3.3;
+        float hills=smoothstep(0.02,0.0,vUv.y-0.16-0.05*sin(m.x*1.3)-0.03*sin(m.x*3.1+1.0)); skyc=mix(skyc,vec3(2.3,2.5,2.9),hills);
+        float tr=smoothstep(0.03,0.0,abs(fract(m.x*0.45+0.2)-0.5)-0.02-0.16*max(0.0,0.42-vUv.y))*step(vUv.y,0.42)*step(0.14,vUv.y); skyc=mix(skyc,vec3(0.5,0.62,0.7),tr*0.55);
+        float s=flakes(m,uT,5.0,0.55)+flakes(m+3.7,uT,9.0,0.36)*0.7+flakes(m+9.1,uT,15.0,0.24)*0.5; skyc+=vec3(1.6)*s;
+        vec2 c=fract(m/vec2(0.725,0.767))-0.5; float frost=smoothstep(0.22,0.5,max(abs(c.x),abs(c.y)))*0.55+smoothstep(0.3,0.0,vUv.y)*0.35;
+        vec3 grime=texture2D(uMap,vUv*vec2(3.0,2.0)).rgb; vec3 col=mix(skyc,vec3(3.1,3.3,3.6),frost)*mix(vec3(1.0),grime,0.45);
+        gl_FragColor=vec4(col,1.0); }` });
+  const panes = [];
+  for (const [x, w, y0, y1] of room.windows) { const m = paneMat.clone(); m.uniforms.uMap.value = paneTex; m.uniforms.uSize.value = new THREE.Vector2(w, y1 - y0); panes.push(m); addS(new THREE.PlaneGeometry(w, y1 - y0), m, x, (y0 + y1) / 2, Z0 - 0.17); }
   for (const [x, y, z, w, l] of L.skylights) {
     addS(new THREE.PlaneGeometry(w, l), sky, x, y - 0.01, z, [H, 0, 0]);
     const fm = roomMats.steel; for (const dx of [-w / 2, w / 2]) addS(new THREE.BoxGeometry(0.06, 0.1, l + 0.1), fm, x + dx, y - 0.04, z); for (const dz of [-l / 2, 0, l / 2]) addS(new THREE.BoxGeometry(w + 0.1, 0.1, 0.06), fm, x, y - 0.04, z + dz);
@@ -47,12 +61,15 @@ export function buildLevel(scene, world, assets, fx, quality) {
   const toSun = new THREE.Vector3(...L.sun.dir).normalize(), sunDir = toSun.clone().negate();
   const sun = new THREE.DirectionalLight(new THREE.Color(...L.sun.color), L.sun.strength);
   sun.position.copy(toSun).multiplyScalar(24).add(new THREE.Vector3(0, 0, -1)); sun.target.position.set(0, 0, -1);
-  sun.castShadow = true; const sm = quality === 'low' ? 1024 : 2048; sun.shadow.mapSize.set(sm, sm);
-  Object.assign(sun.shadow.camera, { left: -9.5, right: 9.5, top: 8, bottom: -8, near: 4, far: 44 }); sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.03; sun.shadow.radius = 2.5;
+  sun.castShadow = true; const sm = quality === 'low' ? 2048 : 4096; sun.shadow.mapSize.set(sm, sm);
+  { const P = room.plan, xs = [P.lounge[0] - 0.4, P.secret[1] + 0.4], zs = [Z0 - 0.4, Z1 + 0.4], ys = [0, HT + 1]; sun.position.copy(toSun).multiplyScalar(40).add(new THREE.Vector3(2, 0, 0)); sun.target.position.set(2, 0, 0); sun.updateMatrixWorld(); sun.target.updateMatrixWorld();
+    const inv = new THREE.Matrix4().lookAt(sun.position, sun.target.position, UPV).invert().multiply(new THREE.Matrix4().makeTranslation(-sun.position.x, -sun.position.y, -sun.position.z)); const b = new THREE.Box3(), v = new THREE.Vector3();
+    for (const x of xs) for (const y of ys) for (const z of zs) b.expandByPoint(v.set(x, y, z).applyMatrix4(inv));
+    Object.assign(sun.shadow.camera, { left: b.min.x, right: b.max.x, bottom: b.min.y, top: b.max.y, near: Math.max(1, -b.max.z - 1), far: -b.min.z + 1 }); } sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.05; sun.shadow.radius = 2.5;
   scene.add(sun, sun.target);
   const cd = (w) => w / (4 * Math.PI);
   for (const p of L.tubes) { const l = new THREE.PointLight(new THREE.Color(...L.tube_color), cd(L.tube_power), 9, 2); l.position.set(p[0], p[1] - 0.12, p[2]); scene.add(l); }
-  for (const p of L.wall) { const l = new THREE.PointLight(new THREE.Color(...L.wall_color), cd(L.wall_power), 7, 2); l.position.set(p[0] + (p[0] > 0 ? -0.15 : 0.15), p[1], p[2]); scene.add(l); }
+  for (const p of L.wall) { const l = new THREE.PointLight(new THREE.Color(...L.wall_color), cd(L.wall_power), 7, 2); l.position.set(p[0] + 0.21 * p[3], p[1], p[2]); scene.add(l); }
 
   // ---- scanned fixtures -------------------------------------------------------------------------------
   const fixture = (key, x, y, z, ry = 0, o = {}) => {
@@ -63,9 +80,9 @@ export function buildLevel(scene, world, assets, fx, quality) {
     return m;
   };
   fixture('utilbox_a', X0 + 0.06, 0.0, 1.2, H, { solid: true }); fixture('utilbox_b', 3.55, 0.0, Z0 + 0.06, 0, { solid: true });
-  fixture('powerbox', X0 + 0.06, 1.75, -0.6, H); fixture('firealarm', X1 - 0.06, 1.45, 1.05, -H); fixture('firealarm', -2.2, 1.45, Z0 + 0.29, 0);
+  fixture('powerbox', X0 + 0.06, 1.75, -0.3, H); fixture('firealarm', X1 - 0.06, 1.45, 1.05, -H); fixture('firealarm', -2.2, 1.45, Z0 + 0.29, 0);
   fixture('shutter', X0 + 0.02, 0, -4.6, H, { cast: false }); fixture('shutter', -1.6, 0, Z1 - 0.02, Math.PI, { cast: false });
-  for (const p of L.wall) fixture('walllamp', p[0] > 0 ? X1 - 0.06 : X0 + 0.06, p[1], p[2], p[0] > 0 ? -H : H);
+  for (const p of L.wall) fixture('walllamp', p[0] + 0.06 * p[3], p[1], p[2], p[3] * H);
   const tubeGlow = new THREE.MeshBasicMaterial({ color: new THREE.Color(...L.tube_color).multiplyScalar(5) });
   for (const p of L.tubes) { fixture('tube', p[0], p[1] + 0.07, p[2], 0, { cast: false }); addS(new THREE.CylinderGeometry(0.014, 0.014, 0.86, 8), tubeGlow, p[0], p[1] + 0.02, p[2], [0, 0, H]); }
   { // duct run above the east side, with vents
@@ -93,8 +110,8 @@ export function buildLevel(scene, world, assets, fx, quality) {
   const shafts = [];
   // each shaft is the window swept along the sun: the shader integrates how much lit air the view ray crosses
   const shaftGeo = new THREE.BoxGeometry(1, 1, 1);
-  for (const x of win.xs) {
-    const tMax = win.y1 / -sunDir.y;
+  for (const [x, ww, wy0, wy1] of room.windows) {
+    const win = { w: ww, y0: wy0, y1: wy1 }, tMax = win.y1 / -sunDir.y;
     const m = new THREE.Mesh(shaftGeo, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.BackSide, fog: false,
       uniforms: { uLo: { value: new THREE.Vector3(x - win.w / 2, win.y0, 0) }, uHi: { value: new THREE.Vector3(x + win.w / 2, win.y1, tMax) }, uDir: { value: sunDir }, uZ0: { value: Z0 }, uCol: { value: new THREE.Color(1.0, 0.86, 0.66) }, uT: { value: 0 } },
       vertexShader: 'varying vec3 vW; void main(){ vec4 w=modelMatrix*vec4(position,1.0); vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }',
@@ -118,8 +135,8 @@ export function buildLevel(scene, world, assets, fx, quality) {
     m.renderOrder = 9; m.frustumCulled = false; scene.add(m); shafts.push(m);
   }
   const motes = (() => {
-    const n = quality === 'low' ? 160 : 460, pos = new Float32Array(n * 3), seed = new Float32Array(n);
-    for (let i = 0; i < n; i++) { const x = win.xs[i % 3] + (Math.random() - 0.5) * win.w, y0 = win.y0 + Math.random() * (win.y1 - win.y0), k = Math.random() * (y0 / -sunDir.y); pos[i * 3] = x + sunDir.x * k; pos[i * 3 + 1] = Math.max(0.1, y0 + sunDir.y * k); pos[i * 3 + 2] = Z0 + sunDir.z * k; seed[i] = Math.random() * 100; }
+    const n = quality === 'low' ? 220 : 700, pos = new Float32Array(n * 3), seed = new Float32Array(n);
+    for (let i = 0; i < n; i++) { const [wx, ww, wy0, wy1] = room.windows[i % room.windows.length], x = wx + (Math.random() - 0.5) * ww, y0 = wy0 + Math.random() * (wy1 - wy0), k = Math.random() * (y0 / -sunDir.y); pos[i * 3] = x + sunDir.x * k; pos[i * 3 + 1] = Math.max(0.1, y0 + sunDir.y * k); pos[i * 3 + 2] = Z0 + sunDir.z * k; seed[i] = Math.random() * 100; }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
     const m = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { uT: { value: 0 } },
       vertexShader: 'attribute float aSeed; uniform float uT; varying float vA; void main(){ vec3 p=position+vec3(sin(uT*0.21+aSeed),sin(uT*0.17+aSeed*1.7)*0.6,cos(uT*0.19+aSeed*2.3))*0.22; vec4 mv=modelViewMatrix*vec4(p,1.0); gl_Position=projectionMatrix*mv; gl_PointSize=(1.5+fract(aSeed)*2.5)*5.0/max(0.4,-mv.z); vA=0.5+0.5*sin(uT*0.8+aSeed*3.0); }',
@@ -206,7 +223,6 @@ export function buildLevel(scene, world, assets, fx, quality) {
     stock('shelves_wide', 0.0, Z0 + 0.72, 0, ['carton', 'pcrate_a', 'toolbox', 'pot', 'pcrate_b', 'oiltin', 'vase_b', 'can', 'bucket', 'jug']);
     stock('shelves', 5.3, Z0 + 0.6, 0, ['bottle_a', 'vase_a', 'bottle_b', 'jug', 'bottle_c', 'can']);
     stock('shelves', 6.05, Z0 + 0.6, 0, ['vase_a', 'bottle_c', 'jug', 'bottle_a', 'pot']);
-    stock('bookshelf', X0 + 0.5, -2.6, H, ['vase_b', 'bottle_b', 'oiltin', 'vase_a', 'can', 'pot', 'bottle_a']);
     // crate yard, left of centre
     const cA = P.crate_a.size, cB = P.crate_b.size, cM = P.crate_mil.size;
     put('crate_mil', -3.0, -2.6, 0, 0.06); put('crate_mil', -3.05, -2.0, 0, -0.03); put('crate_mil', -3.0, -2.3, cM.y, 0.12);
@@ -259,7 +275,7 @@ export function buildLevel(scene, world, assets, fx, quality) {
 
   const lampLen = P.pendant.size.y;
   function update(dt, time) {
-    motes.uniforms.uT.value = time; for (const m of shafts) m.material.uniforms.uT.value = time;
+    motes.uniforms.uT.value = time; for (const m of shafts) m.material.uniforms.uT.value = time; for (const m of panes) m.uniforms.uT.value = time;
     if (blades) blades.rotation.y = time * 1.6;
     for (const l of lamps) {
       if (!l.e || l.e.dead) continue;
@@ -271,5 +287,5 @@ export function buildLevel(scene, world, assets, fx, quality) {
       l.spot.intensity = cd(L.pendant_power) * (l.flicker > 0 && Math.sin(time * 70) > 0.2 ? 0.35 : 1);
     }
   }
-  return { populate, update, sun, lamps, spawn: new THREE.Vector3(0.2, 0, 1.9), room };
+  return { populate, update, sun, lamps, spawn: new THREE.Vector3(0.2, 0, 1.9), room, put, onTop, stock, fixture, addS, statics, roomMats, cd, top };
 }

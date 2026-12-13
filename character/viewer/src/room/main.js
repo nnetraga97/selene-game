@@ -14,6 +14,7 @@ import { Fx } from './fx.js';
 import { buildLevel } from './level.js';
 import { Player } from './player.js';
 import { Input } from './input.js';
+import { buildHideout } from './hideout.js';
 
 const q = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
@@ -40,12 +41,13 @@ const fx = new Fx(scene);
 const world = new World(RAPIER, scene, assets, fx, { maxDebris: quality === 'low' ? 170 : 400 });
 say('Building the room…'); await nextFrame();
 const level = buildLevel(scene, world, assets, fx, quality);
-level.populate(); world.settle();
+const hideout = buildHideout({ scene, camera, renderer, world, assets, fx, level, quality, ui: { tasks: $('tasks'), count: $('tcount'), toast: $('toast'), nums: $('nums'), juggle: $('juggle'), over: $('over') } });
+level.populate(); hideout.populate(); world.settle();
 assets.onProgress = (d, t) => say(`Loading textures… ${Math.round(100 * d / t)}%`);
 await assets.ready();
 // reflections come from the room itself
 {
-  const rt = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType }), cc = new THREE.CubeCamera(0.1, 40, rt); cc.position.set(0, 2.3, 0.5);
+  const rt = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType }), cc = new THREE.CubeCamera(0.1, 40, rt); cc.position.set(0, 2.3, 0.5); camera.position.set(0, 2, 0);
   scene.updateMatrixWorld(true); level.update(0, 0); cc.update(renderer, scene);
   const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromCubemap(rt.texture).texture; scene.environmentIntensity = 0.5; rt.dispose(); pm.dispose();
 }
@@ -54,7 +56,7 @@ const gltf = await loadModel();
 toonify(gltf.scene, { cap: 1.0 });
 gltf.scene.traverse((o) => { if (o.isMesh) { o.castShadow = !o.userData.isOutline; o.receiveShadow = false; } });
 scene.add(gltf.scene);
-const player = new Player(gltf, world, fx, level.spawn);
+const player = new Player(gltf, world, fx, level.spawn); hideout.bind(player);
 const input = new Input(renderer.domElement, { root: $('ui'), stick: $('stick'), knob: $('knob') });
 input.onFirst = () => { fx.audio.unlock(); $('gate').classList.add('off'); };
 world.onDetonate = (p) => { const d = p.distanceTo(player.pos); fx.shake(Math.max(0, 0.6 - d * 0.06)); };
@@ -99,13 +101,33 @@ function marker() {
   if (e && !e.dead) { world.position(e, mv); mv.y += Math.min(0.5, e.radius * 0.5); mv.project(camera); if (mv.z < 1 && Math.abs(mv.x) < 0.95 && Math.abs(mv.y) < 0.95) { on = true; mark.style.transform = `translate(${((mv.x + 1) * innerWidth / 2).toFixed(1)}px,${((1 - mv.y) * innerHeight / 2).toFixed(1)}px)`; } }
   if (on !== marker.on) { marker.on = on; mark.style.opacity = on ? 1 : 0; }
 }
-function reset() { world.clear(); for (const d of fx.decals) d.visible = false; level.populate(); world.settle(); player.reset(); }
+function reset() { world.clear(); for (const d of fx.decals) d.visible = false; level.populate(); hideout.populate(); world.settle(); player.reset(); player.over = false; }
 let shown = '';
-function hud() { const s = `${world.stats.wrecked} / ${world.stats.total}`; if (s !== shown) { shown = s; $('score').textContent = s; $('sub').textContent = world.stats.wrecked >= world.stats.total && world.stats.total ? 'bay cleared — press R' : 'objects wrecked'; $('bar').style.transform = `scaleX(${world.stats.total ? world.stats.wrecked / world.stats.total : 0})`; } }
+function hud() { const s = `${world.stats.wrecked} / ${world.stats.total}`; if (s !== shown) { shown = s; $('score').textContent = s; $('sub').textContent = world.stats.wrecked >= world.stats.total && world.stats.total ? 'everything wrecked — press R' : 'objects wrecked'; $('bar').style.transform = `scaleX(${world.stats.total ? world.stats.wrecked / world.stats.total : 0})`; } }
 
+// viewing mode: the room holds still and the camera flies free
+const photo = { on: false, pos: new THREE.Vector3(), yaw: 0, pitch: 0, fov: 58 };
+function togglePhoto() {
+  photo.on = !photo.on; $('ui').classList.toggle('photo', photo.on); for (const k of [...input.pressed]) input.pressed.delete(k);
+  if (photo.on) { photo.pos.copy(camera.position); photo.yaw = cam.yaw; photo.pitch = cam.pitch; photo.fov = 58; gltf.scene.visible = true; mark.style.opacity = 0; marker.on = false; }
+  else { camera.fov = 58; camera.updateProjectionMatrix(); }
+}
+function photoStep(real) {
+  const l = input.look(), ax = input.axis(); photo.yaw -= l.x * 0.0022; photo.pitch = THREE.MathUtils.clamp(photo.pitch + l.y * 0.002, -1.45, 1.45); photo.fov = THREE.MathUtils.clamp(photo.fov + l.zoom * 3, 18, 95);
+  const cp = Math.cos(photo.pitch), f = tv.set(-Math.sin(photo.yaw) * cp, -Math.sin(photo.pitch), -Math.cos(photo.yaw) * cp), r = tv2.set(Math.cos(photo.yaw), 0, -Math.sin(photo.yaw));
+  const sp = (input.sprint ? 9 : 3.5) * real, up = (input.keys.has('Space') || input.keys.has('KeyE') ? 1 : 0) - (input.keys.has('KeyC') || input.keys.has('KeyQ') ? 1 : 0);
+  photo.pos.addScaledVector(f, ax.y * sp).addScaledVector(r, ax.x * sp); photo.pos.y += up * sp;
+  const P = level.room.plan; photo.pos.x = THREE.MathUtils.clamp(photo.pos.x, P.lounge[0] + 0.2, P.secret[1] - 0.2); photo.pos.z = THREE.MathUtils.clamp(photo.pos.z, P.bay[2] + 0.2, P.bay[3] - 0.2); photo.pos.y = THREE.MathUtils.clamp(photo.pos.y, 0.15, 5.0);
+  camera.position.copy(photo.pos); camera.lookAt(tv3.copy(photo.pos).add(f)); if (camera.fov !== photo.fov) { camera.fov = photo.fov; camera.updateProjectionMatrix(); }
+  for (const k of [...input.pressed]) if (k !== 'photo') input.pressed.delete(k);
+  const scale = renderer.domElement.height * 0.5 / Math.tan(camera.fov * Math.PI / 360); simTime += real * 0.25; level.update(0, simTime); hideout.update(0, simTime, scale); fx.update(0, real, scale); grade.uniforms.uHit.value = 0;
+}
 let acc = 0, simTime = 0;
 function step(real) {
   input.poll(real);
+  if (input.take('photo')) togglePhoto();
+  if (photo.on) { photoStep(real); return; }
+  if (input.take('tasks')) $('ui').classList.toggle(innerWidth <= 700 ? 'showtasks' : 'notasks');
   if (input.take('reset')) reset();
   if (input.take('help')) $('ui').classList.toggle('nohelp');
   if (input.take('mute')) { fx.audio.setMuted(!fx.audio.muted); $('mute').textContent = fx.audio.muted ? 'Sound off' : 'Sound on'; }
@@ -118,7 +140,9 @@ function step(real) {
   tv.copy(cam.fwd); player.frame(dt, alpha, tv);
   level.update(dt, simTime);
   updateCamera(dt, real);
-  fx.update(dt, real, renderer.domElement.height * 0.5 / Math.tan(camera.fov * Math.PI / 360));
+  const scale = renderer.domElement.height * 0.5 / Math.tan(camera.fov * Math.PI / 360);
+  hideout.update(dt, simTime, scale);
+  fx.update(dt, real, scale);
   hud(); marker();
 }
 
@@ -142,5 +166,5 @@ function frame() {
 addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
 say(coarse ? 'Touch to start' : 'Click or press any key to start');
 if (q.has('auto')) $('gate').classList.add('off');
-Object.assign(window, { __game: { world, player, fx, input, cam, level, scene, camera, renderer, composer, step, reset, render: () => composer.render(1 / 60), THREE } });
+Object.assign(window, { __game: { hideout, photo, world, player, fx, input, cam, level, scene, camera, renderer, composer, step, reset, render: () => composer.render(1 / 60), THREE } });
 frame();

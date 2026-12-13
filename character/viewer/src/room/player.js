@@ -68,7 +68,7 @@ export class Player {
 
   reset() {
     this.pos.set(this.spawn.x, this.cy, this.spawn.z); this.p0.copy(this.pos); this.vel.set(0, 0, 0); this.body.setTranslation(this.pos, true); this.yaw = Math.PI;
-    this.held = null; this.target = null; this.endAttack(true); this.springs.reset(); this.haveTip = false; this.airW = 0; this.landT = 9; this.grounded = true;
+    this.held = null; this.target = null; this.rope = null; this.endAttack(true); this.springs.reset(); this.haveTip = false; this.airW = 0; this.landT = 9; this.grounded = true;
   }
 
   start(type, from = 0) {
@@ -98,6 +98,14 @@ export class Player {
   // camYaw: direction the camera looks (radians, 0 = -Z)
   control(input, camYaw, dt) {
     const ax = input.axis(), f = a1.set(-Math.sin(camYaw), 0, -Math.cos(camYaw)), r = a2.set(-f.z, 0, f.x);
+    this.ropeCool = Math.max(0, (this.ropeCool || 0) - dt);
+    if (this.rope) {                                                                    // on a rope: up / down, jump to leap off
+      for (const t of ['swing', 'smash', 'blast', 'grab']) input.take(t);
+      this.camFwd = (this.camFwd || new THREE.Vector3()).copy(f); this.wish.set(0, 0, 0); this.vel.set(0, ax.y * 2.5, 0);
+      let d = Math.atan2(f.x, f.z) - this.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); this.yaw += d * Math.min(1, 10 * dt); this.fwd.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+      if (input.take('jump')) { this.rope = null; this.ropeCool = 0.6; this.vel.set(f.x * 4.2, 5.6, f.z * 4.2); this.jumped = true; this.jumpT = 0; this.coyote = 0; }
+      return;
+    }
     this.wish.set(0, 0, 0).addScaledVector(f, ax.y).addScaledVector(r, ax.x);
     const mag = Math.min(1, this.wish.length()), sprint = input.sprint && mag > 0.5;
     this.camFwd = (this.camFwd || new THREE.Vector3()).copy(f);
@@ -110,11 +118,11 @@ export class Player {
     if (input.take('jump')) { this.jumpBuf = 0.13; this.jumpKey = input.keys.has('Space'); }
     this.jumpBuf -= dt;
     const rooted = this.state === 'attack' && this.atk.rooted;
-    if (this.jumpBuf > 0 && this.coyote > 0 && !rooted) { this.vel.y = 6.4; this.grounded = false; this.coyote = 0; this.jumpBuf = 0; this.jumped = true; this.jumpT = 0; this.airT = Math.max(this.airT, 0.01); this.fx.audio.step(1.5); this.fx.dust(a3.set(this.pos.x, this.pos.y - this.cy + 0.05, this.pos.z), 3, [0.6, 0.57, 0.52], 0.2, 0.2, 0.3); }
+    if (this.jumpBuf > 0 && this.coyote > 0 && !rooted) { this.vel.y = this.over ? 7.4 : 6.4; this.grounded = false; this.coyote = 0; this.jumpBuf = 0; this.jumped = true; this.jumpT = 0; this.airT = Math.max(this.airT, 0.01); this.fx.audio.step(1.5); this.fx.dust(a3.set(this.pos.x, this.pos.y - this.cy + 0.05, this.pos.z), 3, [0.6, 0.57, 0.52], 0.2, 0.2, 0.3); }
     if (this.jumped && this.jumpKey && !input.keys.has('Space') && this.vel.y > 2.6) { this.vel.y *= 0.55; this.jumpKey = false; }   // short hop
     let target = 0, turn = null;
     const k0 = this.state === 'attack' ? this.atk.move : 1;
-    if (mag > 0.05) { target = (sprint && this.state === 'move' && !this.held ? 5.3 : 3.5) * mag * k0; if (this.state === 'move') turn = Math.atan2(this.wish.x, this.wish.z); }
+    if (mag > 0.05) { target = (sprint && this.state === 'move' && !this.held ? 5.3 : 3.5) * mag * k0 * (this.over ? 1.3 : 1); if (this.state === 'move') turn = Math.atan2(this.wish.x, this.wish.z); }
     if (this.state === 'attack') turn = this.faceTarget;
     else if (this.held && (mag <= 0.05 || true)) turn = Math.atan2(f.x, f.z);
     const k = Math.min(1, (this.grounded ? (target > 0.1 ? 14 : 18) : 3.2) * dt);
@@ -124,8 +132,15 @@ export class Player {
     this.fwd.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
   }
 
+  launch(vy, vx = 0, vz = 0) { this.vel.set(vx, vy, vz); this.grounded = false; this.coyote = 0; this.jumped = true; this.jumpT = 0.12; this.airT = Math.max(this.airT, 0.01); this.peakY = this.pos.y; }
   tick(h) {
     this.p0.copy(this.pos);
+    if (this.rope) {
+      const r = this.rope, y = this.pos.y - this.cy + this.vel.y * h;
+      if (y <= r.y0 && this.vel.y < 0) { this.rope = null; this.ropeCool = 0.5; }
+      else { const k = Math.min(1, 12 * h); this.pos.x += (r.x - this.fwd.x * 0.3 - this.pos.x) * k; this.pos.z += (r.z - this.fwd.z * 0.3 - this.pos.z) * k; this.pos.y = Math.min(r.y1, Math.max(r.y0, y)) + this.cy;
+        this.grounded = false; this.airT = 0.3; this.jumped = true; this.jumpT = 0.2; this.peakY = this.pos.y; this.body.setNextKinematicTranslation(this.pos); if (this.held) this.carry(h); return; }
+    }
     const g = this.plunge ? 46 : this.vel.y > 0 ? 17 : 23;                                   // falls a little faster than he rises
     this.vel.y = Math.max(-32, this.vel.y - g * h);
     this.ctrl.computeColliderMovement(this.collider, { x: this.vel.x * h, y: this.vel.y * h, z: this.vel.z * h }, undefined, GROUPS.player);
@@ -152,7 +167,7 @@ export class Player {
   pick() {
     const o = a1.copy(this.pos), f = this.camFwd || this.fwd; let best = null, bs = Infinity;
     for (const e of this.world.ents.values()) {
-      if (e.dead || e.kind === 'lamp' || e.mass > 60 || e.fade != null || (e.debris && e.maxDim < 0.1)) continue;
+      if (e.dead || e.proxy || e.fixed || e.rail || e.kind === 'lamp' || e.mass > 60 || e.fade != null || (e.debris && e.maxDim < 0.1)) continue;
       const c = this.world.position(e, a2), v = a3.subVectors(c, o), d = v.length(); if (d > 3.6 || d < 0.2) continue;
       const cos = (v.x * f.x + v.z * f.z) / (Math.hypot(v.x, v.z) || 1); if (cos < 0.55) continue;
       const s = d * (1.6 - cos) / Math.min(1.5, 0.4 + e.radius); if (s < bs) { bs = s; best = e; }
@@ -160,8 +175,11 @@ export class Player {
     return best;
   }
   grab() {
-    const best = this.pick();
+    const best = this.grabOverride?.() || this.pick();
     if (!best) { this.fx.audio.impact('soft', 0.2); return; }
+    this.hold(best);
+  }
+  hold(best) {
     this.held = best; this.target = null; best.held = true; best.body.setGravityScale(0, true); best.body.wakeUp();
     for (let i = 0; i < best.body.numColliders(); i++) best.body.collider(i).setCollisionGroups(GROUPS.debris);
     this.fx.audio.charge();
@@ -174,7 +192,7 @@ export class Player {
   }
   throwHeld() {
     const e = this.held; if (!e) return; this.held = null; e.held = false; if (e.dead) return;
-    const b = e.body; b.setGravityScale(1, true); b.enableCcd(true);
+    const b = e.body; b.setGravityScale(e.grav ?? 1, true); b.enableCcd(true);
     for (let i = 0; i < b.numColliders(); i++) b.collider(i).setCollisionGroups(e.debris ? GROUPS.debris : GROUPS.prop);
     const dir = this.aim ? a1.copy(this.aim) : a1.copy(this.fwd); dir.y = Math.max(dir.y, -0.25) + 0.16; dir.normalize();
     const sp = Math.min(19, 9 + 220 / (e.mass + 6));
@@ -198,7 +216,7 @@ export class Player {
     this.carryW = clamp(this.carryW + (this.held ? dt * 8 : -dt * 7), 0, 1);
     const landDur = L.dur.Land, landW = this.landT < landDur ? this.landK * Math.min(1, this.landT * 22) * (1 - sstep(this.landT, landDur * 0.55, landDur)) : 0;
     if (this.state === 'attack') {
-      if (!(this.plunge && !this.grounded && this.atkT >= 0.84)) this.atkT += dt * A.ts;
+      if (!(this.plunge && !this.grounded && this.atkT >= 0.84)) this.atkT += dt * A.ts * (this.over ? 1.45 : 1);
       if (this.plunge && this.grounded) this.plunge = false;
       this.atkW = Math.min(1, this.atkW + dt * 12);
       if (A.fire && !this.fired && this.atkT >= A.fire) { this.fired = true; if (this.atkType === 'throw') this.throwHeld(); else this.blast(); }

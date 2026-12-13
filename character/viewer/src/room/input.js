@@ -3,7 +3,7 @@ export class Input {
   constructor(el, ui) {
     this.keys = new Set(); this.dx = 0; this.dy = 0; this.zoom = 0; this.pressed = new Set(); this.move = { x: 0, y: 0 }; this.locked = false; this.touch = false; this.sprintTouch = false;
     this.onFirst = () => {}; let first = false; const kick = this.kick = () => { if (!first) { first = true; this.onFirst(); } };
-    const MAP = { KeyJ: 'swing', KeyK: 'smash', KeyQ: 'blast', KeyE: 'grab', KeyF: 'grab', Space: 'jump', KeyR: 'reset', KeyM: 'mute', KeyH: 'help' };
+    const MAP = { KeyJ: 'swing', KeyK: 'smash', KeyQ: 'blast', KeyE: 'grab', KeyF: 'grab', Space: 'jump', KeyR: 'reset', KeyM: 'mute', KeyH: 'help', KeyP: 'photo', KeyT: 'tasks' };
     addEventListener('keydown', (e) => { if (e.repeat) return; kick(); this.keys.add(e.code); if (MAP[e.code]) { this.pressed.add(MAP[e.code]); } if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault(); });
     addEventListener('keyup', (e) => this.keys.delete(e.code));
     addEventListener('blur', () => this.keys.clear());

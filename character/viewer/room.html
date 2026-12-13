@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>Bay 03 destruction test room</title>
-<meta name="claude:search" content="A playable third-person 3D destruction test room. You run a cel-shaded tiger-headed character with a bat around an industrial storage bay and smash wooden crates, barrels, shelves, furniture, glass and explosive drums, which break into physical fragments and debris. Swing, ground slam, gauntlet blast, and grab and throw objects; works with keyboard and mouse or touch. A physics sandbox or smash-room game.">
+<title>Bay 03 winter hideout</title>
+<meta name="claude:search" content="A playable third-person 3D destruction test room. You run a cel-shaded tiger-headed character with a bat around a winter hideout (storage bay, practice range with dummies and targets, fireside lounge, a hidden room) and smash wooden crates, barrels, shelves, furniture, glass and explosive drums, which break into physical fragments and debris. Swing, ground slam, gauntlet blast, and grab and throw objects; works with keyboard and mouse or touch. A physics sandbox or smash-room game.">
 <style>
 html,body{margin:0;height:100%;background:#0d0f11;overflow:hidden;color:#e9e2d0;font:500 13px/1.35 ui-sans-serif,system-ui,"Segoe UI",Roboto,sans-serif;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
 canvas{display:block;touch-action:none;outline:none}
@@ -20,6 +20,29 @@ button:focus-visible{outline:2px solid #e3b23c;outline-offset:2px}
 #ui.touch #mark::after{content:''}
 #track{display:block;width:150px;height:3px;background:rgba(233,226,208,.18);margin:5px 0 4px}#bar{display:block;height:100%;background:#e3b23c;transform-origin:0 50%;transform:scaleX(0);transition:transform .25s}
 #ui.nohelp #keys{display:none}
+#side{position:absolute;right:14px;top:56px;width:250px;background:rgba(10,12,13,.42);border-right:2px solid #e3b23c;padding:9px 12px;backdrop-filter:blur(3px);text-shadow:0 1px 3px #000}
+#side h2{margin:0 0 5px;font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:#e3b23c;display:flex;justify-content:space-between}
+#side h2 b{color:#f2ecdc;font-variant-numeric:tabular-nums}
+#tasks{list-style:none;margin:0;padding:0;font-size:12px;color:#c9c3b3}
+#tasks li{padding:2px 0 2px 17px;position:relative;text-wrap:pretty}
+#tasks li::before{content:'';position:absolute;left:1px;top:6px;width:8px;height:8px;border:1.5px solid rgba(233,226,208,.55);border-radius:2px}
+#tasks li.done{color:#7f857f;text-decoration:line-through}
+#tasks li.done::before{background:#e3b23c;border-color:#e3b23c}
+#ui.notasks #side,#ui.photo #side,#ui.photo #keys,#ui.photo .tag,#ui.photo #dot,#ui.photo #pad,#ui.photo #juggle{display:none}
+#photohint{display:none;position:absolute;left:50%;bottom:14px;transform:translateX(-50%);font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:#c9c3b3;text-shadow:0 1px 3px #000;opacity:.75}
+#ui.photo #photohint{display:block}
+#toast{position:absolute;left:50%;top:17%;transform:translate(-50%,-8px);opacity:0;transition:opacity .25s,transform .25s;font-weight:700;letter-spacing:.06em;color:#f2ecdc;background:rgba(10,12,13,.6);padding:8px 16px;border-bottom:2px solid rgba(233,226,208,.4);text-shadow:0 1px 3px #000;max-width:80vw;text-align:center}
+#toast.on{opacity:1;transform:translate(-50%,0)}#toast.gold{border-color:#e3b23c;color:#ffe2a0}
+#juggle{position:absolute;left:50%;top:27%;transform:translateX(-50%);font:800 30px ui-sans-serif,system-ui,sans-serif;color:#f2ecdc;text-shadow:0 2px 6px #000;opacity:0;transition:opacity .2s}
+#juggle.on{opacity:1}#juggle.hot{color:#ffb040}
+#over{position:absolute;left:16px;top:86px;font-weight:800;font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:#d9b0ff;text-shadow:0 0 8px #a050ff;opacity:0;transition:opacity .2s}
+#over.on{opacity:1}
+#nums i{position:absolute;font:800 20px ui-sans-serif,system-ui,sans-serif;font-style:normal;color:#ffe9b0;text-shadow:0 2px 4px #000;transform:translate(-50%,-50%);animation:num .8s ease-out forwards;pointer-events:none}
+#nums i.big{font-size:30px;color:#ffb040}
+@keyframes num{from{opacity:1;margin-top:0}to{opacity:0;margin-top:-56px}}
+@media (max-width:900px){#side{width:200px;top:52px}#tasks{font-size:11px}}
+@media (max-width:700px){#side{display:none}#ui.showtasks #side{display:block}}
+@media (prefers-reduced-motion:reduce){#nums i{animation-duration:.01s}#toast{transition:none}}
 #dot{position:absolute;left:50%;top:50%;width:5px;height:5px;margin:-3px;border-radius:50%;border:1px solid rgba(242,236,220,.7);opacity:.6}
 #pad{position:absolute;right:14px;bottom:18px;display:none;grid-template-columns:repeat(3,64px);gap:10px;pointer-events:auto}
 #pad button{height:64px;border-radius:50%;padding:0;font-size:10px;background:rgba(16,18,20,.5)}
@@ -37,8 +60,8 @@ button:focus-visible{outline:2px solid #e3b23c;outline-offset:2px}
 </style></head>
 <body>
 <div id="ui">
-  <div class="tag">Bay 03 · destruction test<b id="score">0 / 0</b><i id="track"><i id="bar"></i></i><span id="sub">objects wrecked</span></div>
-  <div id="top"><button id="mute" data-act="mute">Sound on</button><button data-act="reset">Reset room</button></div>
+  <div class="tag">Bay 03 · winter hideout<b id="score">0 / 0</b><i id="track"><i id="bar"></i></i><span id="sub">objects wrecked</span></div>
+  <div id="top"><button data-act="tasks">Tasks</button><button data-act="photo">Photo</button><button id="mute" data-act="mute">Sound on</button><button data-act="reset">Reset room</button></div>
   <div id="keys">
     <kbd>W A S D</kbd><span>move · <kbd>Shift</kbd> sprint · <kbd>Space</kbd> jump</span>
     <kbd>Mouse</kbd><span>look (click to capture)</span>
@@ -46,8 +69,12 @@ button:focus-visible{outline:2px solid #e3b23c;outline-offset:2px}
     <kbd>RMB / K</kbd><span>ground slam · in the air: plunge</span>
     <kbd>Q</kbd><span>gauntlet blast</span>
     <kbd>E</kbd><span>grab · again or LMB to throw</span>
+    <kbd>P</kbd><span>photo mode · <kbd>T</kbd> task list</span>
     <kbd>R</kbd><span>reset room · <kbd>H</kbd> hide this · gamepad works too</span>
   </div>
+  <div id="side"><h2>Hideout tasks <b id="tcount">0 / 0</b></h2><ul id="tasks"></ul></div>
+  <div id="toast" role="status"></div><div id="juggle"></div><div id="over">Overcharge</div><div id="nums"></div>
+  <div id="photohint">Photo mode · move W A S D · up Space · down C · zoom wheel · P to leave</div>
   <div id="dot"></div><div id="mark"></div>
   <div id="stick"><div id="knob"></div></div>
   <div id="pad">
@@ -55,7 +82,7 @@ button:focus-visible{outline:2px solid #e3b23c;outline-offset:2px}
     <button data-act="grab">Grab</button><button class="big" data-act="swing">Swing</button><span></span>
   </div>
 </div>
-<div id="gate"><h1>Bay 03 destruction test</h1><p>Everything in this room is built to be broken. Crates splinter plank by plank, glass shatters where you hit it, and the red drums do what the label says.</p><div class="go" id="go">Loading…</div></div>
+<div id="gate"><h1>Bay 03 winter hideout</h1><p>A storage bay, a practice range, a fireside lounge, and something boarded up above the range. Everything is built to be broken; the task list says what else there is to do.</p><div class="go" id="go">Loading…</div></div>
 <script>
 // if start-up fails (no WebGL, or WebAssembly blocked by the host) say so instead of sitting on "Loading…"
 (function(){var started=false;function fail(e){if(window.__ready)return;var m=String((e&&(e.reason&&e.reason.message||e.message))||e||'');document.getElementById('go').textContent='Could not start: '+(/webgl/i.test(m)?'this browser has WebGL turned off.':/wasm|webassembly|compile/i.test(m)?'WebAssembly is blocked here.':m.slice(0,120));}

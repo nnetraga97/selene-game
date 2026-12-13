@@ -39,10 +39,14 @@ def support(points, limit=24):
     return [[round(float(c), 4) for c in p] for p in pts]
 
 def load(cfg):
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    src = cfg["src"]
-    bpy.ops.import_scene.gltf(filepath=os.path.join(HERE, "src", src, src + ".gltf"))
-    objs = [o for o in bpy.data.objects if o.type == "MESH"]
+    if cfg.get("gen"):
+        import gen
+        objs = [gen.make(cfg)]; src = cfg["gen"]
+    else:
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        src = cfg["src"]
+        bpy.ops.import_scene.gltf(filepath=os.path.join(HERE, "src", src, src + ".gltf"))
+        objs = [o for o in bpy.data.objects if o.type == "MESH"]
     if cfg.get("objs"):
         objs = [o for o in objs if any(o.name == n or o.name.startswith(n + ".") for n in cfg["objs"])]
     if cfg.get("skip"):
@@ -67,6 +71,7 @@ def load(cfg):
         me.transform(Matrix.Scale(cfg["scale"], 4))
     tris = sum(len(p.vertices) - 2 for p in me.polygons)
     target = cfg.get("tris", 6000)
+    if me.shape_keys: ob.shape_key_clear()
     if tris > target * 1.15:
         m = ob.modifiers.new("dec", "DECIMATE"); m.ratio = target / tris; m.use_collapse_triangulate = True
         bpy.ops.object.modifier_apply(modifier=m.name)

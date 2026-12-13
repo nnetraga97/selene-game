@@ -11,7 +11,12 @@ fs.writeFileSync(out + 'tiger.b64.json', JSON.stringify({ data: fs.readFileSync(
 fs.mkdirSync(out + 'room'); for (const f of ['props.json', 'room.json']) fs.copyFileSync(here + '../out/room/' + f, out + 'room/' + f);
 // textures go into a few packs: far fewer files and requests
 const packs = [{}], LIMIT = 9e6; let size = 0;
-for (const f of fs.readdirSync(here + '../out/room/tex').sort()) { const b = fs.readFileSync(here + '../out/room/tex/' + f); if (size + b.length > LIMIT && size) { packs.push({}); size = 0; } packs[packs.length - 1][f] = b.toString('base64'); size += b.length; }
+// only what the shipped props and room refer to
+const pj = JSON.parse(fs.readFileSync(here + '../out/room/props.json', 'utf8')), rj = JSON.parse(fs.readFileSync(here + '../out/room/room.json', 'utf8')), used = new Set([rj.lightmap.file]);
+for (const p of Object.values(pj.props)) for (const m of p.mats) for (const k of ['d', 'n', 'a', 'e']) if (m[k]) used.add(m[k]);
+for (const m of Object.values(rj.meshes)) for (const k of 'dna') used.add(`${m.tex}_${k}.webp`);
+for (const f of fs.readdirSync(here + '../out/room/tex')) if (/^(inner_|x_)/.test(f)) used.add(f);
+for (const f of fs.readdirSync(here + '../out/room/tex').sort()) { if (!used.has(f)) continue; const b = fs.readFileSync(here + '../out/room/tex/' + f); if (size + b.length > LIMIT && size) { packs.push({}); size = 0; } packs[packs.length - 1][f] = b.toString('base64'); size += b.length; }
 packs.forEach((files, i) => fs.writeFileSync(out + `room/tex${i}.json`, JSON.stringify({ files })));
 fs.writeFileSync(out + 'index.html', fs.readFileSync(out + 'index.html', 'utf8').replace('<meta charset="utf-8">', `<meta charset="utf-8"><meta name="texture-packs" content="${packs.length}">`));
 console.log([...need].join(' '), fs.statSync(out + 'tiger.b64.json').size);
