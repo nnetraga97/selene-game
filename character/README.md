@@ -30,17 +30,30 @@ Bones driven at runtime rather than by keyframes: `ear.L/R`, `ruff.L/R`, `hemB.L
 
 ## Destruction test room (playable)
 
-`viewer/room.html` is a third-person sandbox built around the same GLB: an industrial bay full of props that break apart physically.
+`viewer/room.html` is a third-person sandbox built around the same GLB: an industrial loading bay full of scanned props that break apart physically.
 
-```
+```sh
 cd viewer && npm install && npm run dev     # http://127.0.0.1:5173/room.html
 ```
 
-- **Physics**: Rapier (WASM) at a fixed 60 Hz with render interpolation; a kinematic capsule controller for the character.
-- **Destruction** (`src/room/fracture.js`, `world.js`): every prop is an assembly of convex parts (planks, staves, hoops, panes). A hit frees the parts near the impact, shatters the ones that took the brunt by cutting their convex hulls with planes (grain-aware for wood, radial for glass), and leaves the rest standing as smaller rigid assemblies. Collisions do damage too, so thrown and falling objects break.
-- **Combat** (`src/room/player.js`): hits are traced from the animated bat bone, so things break where the bat actually passes. Ground slam, gauntlet blast, and grab/throw. Red drums explode and chain.
-- **Clips added for the game**: `Run`, `GroundSlam`, `GauntletBlast` (authored in `pipeline/anim.py`).
-- **Look**: procedural PBR textures, sun through real window openings with shadows, swinging pendant lamps on ball joints, room-captured reflections, ambient occlusion, bloom. The character keeps its cel shading.
-- **Controls**: WASD move, Shift sprint, Space jump, mouse look, LMB/J swing, RMB/K slam, Q blast, E grab/throw, R reset, M mute. Touch: left stick, right drag, on-screen buttons.
-- `?q=low|high` forces a quality tier; otherwise it is chosen by device and steps down if frames run long.
-- `node stage-room.mjs <quantised.glb>` after `npx vite build` writes a self-contained `dist-room/` for hosts that only serve html/js/json.
+Controls: WASD move, Shift sprint, Space jump, mouse look, LMB/J swing (again for the backhand), RMB/K ground slam (in the air: plunge), Q gauntlet blast, E grab/throw, R reset, H hide help. Touch and gamepad work too. `?q=low|high` forces a quality tier.
+
+How it is put together:
+
+- **Assets** (`room-assets/`, output in `out/room/`): props and surface materials are CC0 photo-scans from Poly Haven. `fetch.py` / `fetch_tex.py` download them, `catalog.py` lists what each prop is and how it should break.
+- **Fracture** (`room-assets/build_props.py`): done offline in Blender. Each scan is welded, split into its structural parts (planks, staves, legs, shelves; Voronoi cells for solid things), and each part is cut into shards with capped interior faces that get an inside material (raw wood, concrete, fired clay). The game receives ready-made pieces with hulls, volumes and adjacency.
+- **Room** (`room-assets/room.py`): the shell (brick walls, trusses, windows, dock, piers) is modelled in script and its indirect and sky light is baked to a lightmap with Cycles. Sun, lamps and all dynamic objects are lit in real time on top.
+- **Runtime destruction** (`viewer/src/room/world.js`): an intact prop draws the whole scan. Damage frees the parts near the hit, shatters the ones that took the brunt into their shards, and regroups what is still connected into smaller rigid bodies. Sheet metal dents instead of breaking, red drums and gas bottles explode and chain, the extinguisher takes off, cement bags burst. Impacts between objects do damage too.
+- **Character** (`viewer/src/room/player.js`): capsule controller with coyote time, jump buffering and variable jump height. Clips are split into legs / body / gauntlet arm so he keeps running under a swing and holds the gauntlet out while carrying. Hits are traced from the animated bat bone.
+- **Look**: baked GI + real-time sun with shadows, volumetric light shafts, swinging pendant lamps on ball joints, room-captured reflections, GTAO, bloom. The character keeps its cel shading.
+
+Rebuilding the room assets needs Blender's Python module (`bpy`) and network access to Poly Haven:
+
+```sh
+cd room-assets
+python3 fetch.py 1k <model ids: the src values in catalog.py>
+python3 fetch_tex.py 2k <texture ids: MATS and INNER in room.py>
+./build.sh all --size 2048 --samples 192
+```
+
+- `node stage-room.mjs <quantised.glb>` after `npx vite build` writes a self-contained `dist-room/` for hosts that only serve html/js/json/images.

@@ -39,7 +39,7 @@ const fx = new Fx(scene);
 const world = new World(RAPIER, scene, assets, fx, { maxDebris: quality === 'low' ? 170 : 400 });
 say('Building the room…'); await nextFrame();
 const level = buildLevel(scene, world, assets, fx, quality);
-level.populate();
+level.populate(); world.settle();
 assets.onProgress = (d, t) => say(`Loading textures… ${Math.round(100 * d / t)}%`);
 await assets.ready();
 // reflections come from the room itself
@@ -68,7 +68,7 @@ const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.
 composer.addPass(new OutputPass());
 const grade = new ShaderPass({ uniforms: { tDiffuse: { value: null }, uT: { value: 0 }, uHit: { value: 0 } },
   vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
-  fragmentShader: 'uniform sampler2D tDiffuse; uniform float uT; uniform float uHit; varying vec2 vUv; void main(){ vec2 d=vUv-0.5; float r=length(d); vec2 o=d*r*uHit*0.03; vec4 c=vec4(texture2D(tDiffuse,vUv+o).r,texture2D(tDiffuse,vUv).g,texture2D(tDiffuse,vUv-o).b,1.0); c.rgb*=mix(0.6,1.0,smoothstep(0.86,0.28,r)); float n=fract(sin(dot(vUv*vec2(1733.0,977.0)+uT,vec2(12.9898,78.233)))*43758.5453); c.rgb+=(n-0.5)*0.022; gl_FragColor=c; }' });
+  fragmentShader: 'uniform sampler2D tDiffuse; uniform float uT; uniform float uHit; varying vec2 vUv; void main(){ vec2 d=vUv-0.5; float r=length(d); vec2 o=d*r*uHit*0.011; vec4 c=vec4(texture2D(tDiffuse,vUv+o).r,texture2D(tDiffuse,vUv).g,texture2D(tDiffuse,vUv-o).b,1.0); c.rgb*=mix(0.6,1.0,smoothstep(0.86,0.28,r)); float n=fract(sin(dot(vUv*vec2(1733.0,977.0)+uT,vec2(12.9898,78.233)))*43758.5453); c.rgb+=(n-0.5)*0.022; gl_FragColor=c; }' });
 composer.addPass(grade);
 
 // camera rig
@@ -84,6 +84,7 @@ function updateCamera(dt, real) {
   const hit = world.world.castRay(new RAPIER.Ray(cam.pos, dir), d + 0.3, true, RAPIER.QueryFilterFlags.ONLY_FIXED);
   if (hit) d = Math.max(0.5, Math.min(d, (hit.timeOfImpact ?? hit.toi) - 0.25));
   camera.position.copy(cam.pos).addScaledVector(dir, d);
+  gltf.scene.visible = d > 0.7;                                   // squeezed against a wall: do not fill the screen with his back
   cam.t += real; const s = fx.trauma * fx.trauma;
   camera.position.x += Math.sin(cam.t * 47) * 0.07 * s; camera.position.y += Math.sin(cam.t * 61 + 1) * 0.07 * s; camera.position.z += Math.sin(cam.t * 53 + 2) * 0.05 * s;
   camera.lookAt(tv.copy(camera.position).add(cam.fwd)); camera.rotateZ(Math.sin(cam.t * 39) * 0.025 * s);
@@ -91,13 +92,21 @@ function updateCamera(dt, real) {
   fx.audio.listener.copy(camera.position); grade.uniforms.uHit.value = s * 1.1; grade.uniforms.uT.value = cam.t % 10;
 }
 
-function reset() { world.clear(); for (const d of fx.decals) d.visible = false; level.populate(); player.reset(); }
+const mark = $('mark'), mv = new THREE.Vector3();
+function marker() {
+  const e = player.target; let on = false;
+  if (e && !e.dead) { world.position(e, mv); mv.y += Math.min(0.5, e.radius * 0.5); mv.project(camera); if (mv.z < 1 && Math.abs(mv.x) < 0.95 && Math.abs(mv.y) < 0.95) { on = true; mark.style.transform = `translate(${((mv.x + 1) * innerWidth / 2).toFixed(1)}px,${((1 - mv.y) * innerHeight / 2).toFixed(1)}px)`; } }
+  if (on !== marker.on) { marker.on = on; mark.style.opacity = on ? 1 : 0; }
+}
+function reset() { world.clear(); for (const d of fx.decals) d.visible = false; level.populate(); world.settle(); player.reset(); }
 let shown = '';
-function hud() { const s = `${world.stats.wrecked} / ${world.stats.total}`; if (s !== shown) { shown = s; $('score').textContent = s; $('sub').textContent = world.stats.wrecked >= world.stats.total && world.stats.total ? 'bay cleared — press R' : 'objects wrecked'; } }
+function hud() { const s = `${world.stats.wrecked} / ${world.stats.total}`; if (s !== shown) { shown = s; $('score').textContent = s; $('sub').textContent = world.stats.wrecked >= world.stats.total && world.stats.total ? 'bay cleared — press R' : 'objects wrecked'; $('bar').style.transform = `scaleX(${world.stats.total ? world.stats.wrecked / world.stats.total : 0})`; } }
 
 let acc = 0, simTime = 0;
 function step(real) {
+  input.poll(real);
   if (input.take('reset')) reset();
+  if (input.take('help')) $('ui').classList.toggle('nohelp');
   if (input.take('mute')) { fx.audio.setMuted(!fx.audio.muted); $('mute').textContent = fx.audio.muted ? 'Sound off' : 'Sound on'; }
   const dt = real * fx.timeScale; simTime += dt;
   player.control(input, cam.yaw, dt);
@@ -109,7 +118,7 @@ function step(real) {
   level.update(dt, simTime);
   updateCamera(dt, real);
   fx.update(dt, real, renderer.domElement.height * 0.5 / Math.tan(camera.fov * Math.PI / 360));
-  hud();
+  hud(); marker();
 }
 
 // if the frame rate cannot hold, shed the costly passes first, then resolution

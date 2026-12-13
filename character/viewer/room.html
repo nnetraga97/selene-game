@@ -15,6 +15,11 @@ canvas{display:block;touch-action:none;outline:none}
 button{font:700 11px ui-sans-serif,system-ui,sans-serif;letter-spacing:.12em;text-transform:uppercase;color:#f2ecdc;background:rgba(16,18,20,.6);border:1px solid rgba(233,226,208,.35);padding:8px 11px;border-radius:3px;cursor:pointer;touch-action:none}
 button:hover{border-color:#e3b23c;color:#e3b23c}
 button:focus-visible{outline:2px solid #e3b23c;outline-offset:2px}
+#mark{position:absolute;left:0;top:0;margin:-13px 0 0 -13px;width:26px;height:26px;opacity:0;transition:opacity .12s;border:1.5px solid #c98cff;border-radius:50%;box-shadow:0 0 10px rgba(176,96,255,.7),inset 0 0 6px rgba(176,96,255,.5)}
+#mark::after{content:'E';position:absolute;left:32px;top:4px;font:700 11px ui-monospace,Menlo,monospace;color:#e9d6ff;text-shadow:0 1px 3px #000}
+#ui.touch #mark::after{content:''}
+#track{display:block;width:150px;height:3px;background:rgba(233,226,208,.18);margin:5px 0 4px}#bar{display:block;height:100%;background:#e3b23c;transform-origin:0 50%;transform:scaleX(0);transition:transform .25s}
+#ui.nohelp #keys{display:none}
 #dot{position:absolute;left:50%;top:50%;width:5px;height:5px;margin:-3px;border-radius:50%;border:1px solid rgba(242,236,220,.7);opacity:.6}
 #pad{position:absolute;right:14px;bottom:18px;display:none;grid-template-columns:repeat(3,64px);gap:10px;pointer-events:auto}
 #pad button{height:64px;border-radius:50%;padding:0;font-size:10px;background:rgba(16,18,20,.5)}
@@ -32,18 +37,18 @@ button:focus-visible{outline:2px solid #e3b23c;outline-offset:2px}
 </style></head>
 <body>
 <div id="ui">
-  <div class="tag">Bay 03 · destruction test<b id="score">0 / 0</b><span id="sub">objects wrecked</span></div>
+  <div class="tag">Bay 03 · destruction test<b id="score">0 / 0</b><i id="track"><i id="bar"></i></i><span id="sub">objects wrecked</span></div>
   <div id="top"><button id="mute" data-act="mute">Sound on</button><button data-act="reset">Reset room</button></div>
   <div id="keys">
     <kbd>W A S D</kbd><span>move · <kbd>Shift</kbd> sprint · <kbd>Space</kbd> jump</span>
     <kbd>Mouse</kbd><span>look (click to capture)</span>
-    <kbd>LMB / J</kbd><span>bat swing</span>
-    <kbd>RMB / K</kbd><span>ground slam</span>
+    <kbd>LMB / J</kbd><span>bat swing · again for the backhand</span>
+    <kbd>RMB / K</kbd><span>ground slam · in the air: plunge</span>
     <kbd>Q</kbd><span>gauntlet blast</span>
     <kbd>E</kbd><span>grab · again or LMB to throw</span>
-    <kbd>R</kbd><span>reset room</span>
+    <kbd>R</kbd><span>reset room · <kbd>H</kbd> hide this · gamepad works too</span>
   </div>
-  <div id="dot"></div>
+  <div id="dot"></div><div id="mark"></div>
   <div id="stick"><div id="knob"></div></div>
   <div id="pad">
     <button data-act="blast">Blast</button><button data-act="smash">Slam</button><button data-act="jump">Jump</button>

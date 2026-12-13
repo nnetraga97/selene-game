@@ -2,7 +2,7 @@
 export class Input {
   constructor(el, ui) {
     this.keys = new Set(); this.dx = 0; this.dy = 0; this.zoom = 0; this.pressed = new Set(); this.move = { x: 0, y: 0 }; this.locked = false; this.touch = false; this.sprintTouch = false;
-    this.onFirst = () => {}; let first = false; const kick = () => { if (!first) { first = true; this.onFirst(); } };
+    this.onFirst = () => {}; let first = false; const kick = this.kick = () => { if (!first) { first = true; this.onFirst(); } };
     const MAP = { KeyJ: 'swing', KeyK: 'smash', KeyQ: 'blast', KeyE: 'grab', KeyF: 'grab', Space: 'jump', KeyR: 'reset', KeyM: 'mute', KeyH: 'help' };
     addEventListener('keydown', (e) => { if (e.repeat) return; kick(); this.keys.add(e.code); if (MAP[e.code]) { this.pressed.add(MAP[e.code]); } if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault(); });
     addEventListener('keyup', (e) => this.keys.delete(e.code));
@@ -46,12 +46,21 @@ export class Input {
       b.addEventListener('touchstart', fire, { passive: false }); b.addEventListener('mousedown', fire);
     }
   }
+  // gamepad: left stick move, right stick look, A jump, X swing, Y slam, B grab, RB/RT blast, LT or stick click sprint, Start reset
+  poll(dt) {
+    const gp = [...(navigator.getGamepads?.() || [])].find((g) => g && g.connected && g.axes.length >= 4); this.pad = null; if (!gp) return;
+    const dz = (v) => Math.abs(v) < 0.16 ? 0 : (v - Math.sign(v) * 0.16) / 0.84, b = (i) => !!gp.buttons[i]?.pressed || (gp.buttons[i]?.value || 0) > 0.5;
+    this.pad = { x: dz(gp.axes[0]), y: -dz(gp.axes[1]), sprint: b(6) || b(10) };
+    const rx = dz(gp.axes[2]), ry = dz(gp.axes[3]); this.dx += rx * Math.abs(rx) * 1100 * dt; this.dy += ry * Math.abs(ry) * 800 * dt;
+    const map = { 0: 'jump', 2: 'swing', 3: 'smash', 1: 'grab', 5: 'blast', 7: 'blast', 9: 'reset' }, prev = this.padPrev || {}; this.padPrev = {};
+    for (const i in map) { const d = b(+i); this.padPrev[i] = d; if (d && !prev[i]) { this.pressed.add(map[i]); if (!this.padUsed) { this.padUsed = true; this.kick(); } } }
+  }
   axis() {
-    const k = this.keys; let x = this.move.x, y = this.move.y;
+    const k = this.keys; let x = this.move.x + (this.pad?.x || 0), y = this.move.y + (this.pad?.y || 0);
     if (k.has('KeyW') || k.has('ArrowUp')) y += 1; if (k.has('KeyS') || k.has('ArrowDown')) y -= 1; if (k.has('KeyD') || k.has('ArrowRight')) x += 1; if (k.has('KeyA') || k.has('ArrowLeft')) x -= 1;
     const l = Math.hypot(x, y); return l > 1 ? { x: x / l, y: y / l } : { x, y };
   }
-  get sprint() { return this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.sprintTouch; }
+  get sprint() { return this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.sprintTouch || !!this.pad?.sprint; }
   take(name) { const h = this.pressed.has(name); this.pressed.delete(name); return h; }
   look() { const r = { x: this.dx, y: this.dy, zoom: this.zoom }; this.dx = this.dy = this.zoom = 0; return r; }
 }

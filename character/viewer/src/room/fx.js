@@ -48,6 +48,10 @@ class Audio {
     try {
       const C = window.AudioContext || window.webkitAudioContext; if (!C) return;
       const ctx = this.ctx = new C(); this.out = ctx.createDynamicsCompressor(); this.gain = ctx.createGain(); this.gain.gain.value = 0.55; this.out.connect(this.gain); this.gain.connect(ctx.destination);
+      // the bay answers back: a short synthetic hall on everything
+      const rl = Math.floor(ctx.sampleRate * 1.7), ir = ctx.createBuffer(2, rl, ctx.sampleRate);
+      for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); let lp = 0; for (let i = 0; i < rl; i++) { const t = i / rl; lp += ((Math.random() * 2 - 1) - lp) * (0.75 - 0.6 * t); d[i] = lp * Math.pow(1 - t, 2.6) * (i < 400 ? i / 400 : 1); } }
+      const conv = ctx.createConvolver(), wet = ctx.createGain(); conv.buffer = ir; wet.gain.value = 0.5; this.out.connect(conv); conv.connect(wet); wet.connect(this.gain);
       const len = ctx.sampleRate * 1.5, buf = this.noise = ctx.createBuffer(1, len, ctx.sampleRate), d = buf.getChannelData(0); for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
       // a quiet room tone so the space does not feel dead
       const hum = ctx.createOscillator(), hg = ctx.createGain(); hum.type = 'sawtooth'; hum.frequency.value = 50; const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 140; hg.gain.value = 0.012; hum.connect(lp); lp.connect(hg); hg.connect(this.out); hum.start();
@@ -105,10 +109,41 @@ export class Fx {
         fragmentShader: 'uniform vec3 uCol; uniform float uA; varying vec2 vP; void main(){ float r=length(vP); float a=smoothstep(0.82,0.97,r)*smoothstep(1.0,0.97,r); gl_FragColor=vec4(uCol*a*uA,1.0); }' }));
       m.visible = false; m.renderOrder = 12; scene.add(m); this.rings.push({ m, t: 0, dur: 1, r0: 0, r1: 1 });
     }
+    { const max = 14, geo = new THREE.BufferGeometry(), idx = [];
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(max * 6), 3)); geo.setAttribute('aA', new THREE.BufferAttribute(new Float32Array(max * 2), 1));
+      for (let k = 0; k < max - 1; k++) idx.push(k * 2, k * 2 + 1, k * 2 + 2, k * 2 + 1, k * 2 + 3, k * 2 + 2);
+      geo.setIndex(idx);
+      const mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+        vertexShader: 'attribute float aA; varying float vA; void main(){ vA=aA; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
+        fragmentShader: 'varying float vA; void main(){ gl_FragColor=vec4(vec3(1.0,0.86,0.62)*vA*0.3,1.0); }' }));
+      mesh.frustumCulled = false; mesh.visible = false; mesh.renderOrder = 12; scene.add(mesh);
+      this.trailData = { max, n: 0, head: 0, pts: new Float32Array(max * 6), age: new Float32Array(max).fill(9), geo, mesh }; }
     this.lights = [];
     for (let i = 0; i < 2; i++) { const l = new THREE.PointLight(0xffa040, 0, 14, 1.6); l.position.set(0, -50, 0); scene.add(l); this.lights.push({ l, t: 0, dur: 1, peak: 0 }); }
   }
 
+  // ribbon behind the bat while it is doing damage
+  trail(grip, tip) {
+    const T = this.trailData; if (T.n && T.age[(T.head + T.max - 1) % T.max] > 0.2) T.n = 0;
+    const i = T.head; T.head = (i + 1) % T.max; T.n = Math.min(T.max, T.n + 1);
+    T.pts.set([grip.x + (tip.x - grip.x) * 0.45, grip.y + (tip.y - grip.y) * 0.45, grip.z + (tip.z - grip.z) * 0.45, tip.x, tip.y, tip.z], i * 6); T.age[i] = 0;
+  }
+  updateTrail(dt) {
+    const T = this.trailData, pos = T.geo.attributes.position.array, al = T.geo.attributes.aA.array; let live = 0;
+    for (let k = 0; k < T.max; k++) {
+      const i = (T.head - 1 - k + T.max * 2) % T.max, ok = k < T.n; if (ok) T.age[i] += dt;
+      const a = ok ? Math.max(0, 1 - T.age[i] / 0.16) : 0; if (a > 0) live++;
+      pos.set(T.pts.subarray(i * 6, i * 6 + 6), k * 6); al[k * 2] = 0; al[k * 2 + 1] = a * a;
+    }
+    T.mesh.visible = live > 1; if (live < 1) T.n = 0;
+    T.geo.setDrawRange(0, Math.max(0, Math.min(T.n, live + 1) - 1) * 6); T.geo.attributes.position.needsUpdate = true; T.geo.attributes.aA.needsUpdate = true;
+  }
+  // the moment of contact: a hard white pop and a puff in the direction of the blow
+  impact(p, dir, e) {
+    this.glowP.emit(p, { x: 0, y: 0, z: 0 }, [1, 0.92, 0.75], 1.5, 0.42, 0.09, 0, 0, -2.5);
+    const c = e?.tune?.dust || [0.6, 0.58, 0.54];
+    for (let i = 0; i < 5; i++) this.dustP.emit(p, { x: dir.x * (1 + Math.random() * 2.5) + rnd(0.6), y: dir.y * 2 + Math.random() * 0.8, z: dir.z * (1 + Math.random() * 2.5) + rnd(0.6) }, [c[0] * 0.6, c[1] * 0.6, c[2] * 0.6], 0.1, 0.12 + Math.random() * 0.12, 0.5 + Math.random() * 0.5, -0.1, 2.4, 0.6);
+  }
   shake(a) { this.trauma = Math.min(1, this.trauma + a); }
   hitstop(t) { this.hitstopT = Math.max(this.hitstopT, t); }
   slowmo(t) { this.slowT = Math.max(this.slowT, t); }
@@ -148,17 +183,17 @@ export class Fx {
   explosion(p, radius) {
     for (let i = 0; i < 46; i++) { const a = Math.random() * 6.3, e = Math.random() * 1.4 - 0.2, s = 2 + Math.random() * 7; this.glowP.emit(p, { x: Math.cos(a) * Math.cos(e) * s, y: Math.sin(e) * s + 1.5, z: Math.sin(a) * Math.cos(e) * s }, [1, 0.45 + Math.random() * 0.3, 0.1], 0.9, 0.5 + Math.random() * 0.7, 0.35 + Math.random() * 0.45, -2.5, 3.2, 1.4); }
     this.sparks(p, { x: 0, y: 1, z: 0 }, 70, [1, 0.75, 0.35], 11);
-    for (let i = 0; i < 34; i++) { const a = Math.random() * 6.3, s = 0.5 + Math.random() * 2.6, g = 0.08 + Math.random() * 0.1; this.dustP.emit({ x: p.x + rnd(0.4), y: p.y + Math.random() * 0.8, z: p.z + rnd(0.4) }, { x: Math.cos(a) * s, y: 1 + Math.random() * 2.6, z: Math.sin(a) * s }, [g, g, g], 0.22, 0.5 + Math.random() * 0.5, 2.2 + Math.random() * 2.2, -0.5, 1.4, 0.9); }
+    for (let i = 0; i < 34; i++) { const a = Math.random() * 6.3, s = 0.5 + Math.random() * 2.6, g = 0.08 + Math.random() * 0.1; this.dustP.emit({ x: p.x + rnd(0.4), y: p.y + Math.random() * 0.8, z: p.z + rnd(0.4) }, { x: Math.cos(a) * s, y: 1 + Math.random() * 2.6, z: Math.sin(a) * s }, [g, g, g], 0.15, 0.5 + Math.random() * 0.5, 1.8 + Math.random() * 1.8, -0.5, 1.4, 0.9); }
     this.dust({ x: p.x, y: 0.1, z: p.z }, 26, [0.5, 0.47, 0.43], 1.6, 0.5, 0.9);
     this.ring(new THREE.Vector3(p.x, 0.06, p.z), 0.3, radius * 1.15, 0.45, 0xffb060);
-    this.flash(new THREE.Vector3(p.x, p.y + 0.6, p.z), 0xff8a30, 110, 0.55);
+    this.flash(new THREE.Vector3(p.x, p.y + 0.7, p.z), 0xffa860, 42, 0.38);
     this.decal(p, 3.4, 'scorch');
     this.audio.boom(p); this.shake(0.9); this.slowmo(0.28);
   }
 
   update(dt, real, scale) {
     if (scale) this.dustP.points.material.uniforms.uScale.value = this.glowP.points.material.uniforms.uScale.value = scale;
-    this.dustP.update(dt); this.glowP.update(dt);
+    this.dustP.update(dt); this.glowP.update(dt); this.updateTrail(dt);
     this.trauma = Math.max(0, this.trauma - real * 1.5); this.hitstopT -= real; this.slowT -= real;
     for (const r of this.rings) { if (!r.m.visible) continue; r.t += dt; const t = r.t / r.dur; if (t >= 1) { r.m.visible = false; continue; } const e = 1 - Math.pow(1 - t, 3); r.m.scale.setScalar(r.r0 + (r.r1 - r.r0) * e); r.m.material.uniforms.uA.value = (1 - t) * 1.6; }
     for (const f of this.lights) { if (f.t >= f.dur) { f.l.intensity = 0; continue; } f.t += dt; f.l.intensity = f.peak * Math.pow(Math.max(0, 1 - f.t / f.dur), 2); }

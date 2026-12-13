@@ -153,7 +153,7 @@ export class World {
     this.scene.add(obj);
     const e = { def, tune: t, pcs, body, obj, kind: o.kind || def.key, gen: o.gen || 0, mass, born: this.time, immune: this.time + (o.immune ?? 0), debris: isDebris, dead: false,
       radius: size.length() / 2, centre, explosive: intact && t.explosive ? t.explosive : null, hp: t.explosive ? t.explosive.hp : 0, counted: !!o.counted, intact,
-      p0: pos.clone(), p1: pos.clone(), q0: quat.clone(), q1: quat.clone(), tick: -1, maxDim, held: false, sound: t.sound, ownGeo: !(all && intact) && !single, dents: 0 };
+      sp: 0, sp1: 0, p0: pos.clone(), p1: pos.clone(), q0: quat.clone(), q1: quat.clone(), tick: -1, maxDim, held: false, sound: t.sound, ownGeo: !(all && intact) && !single, dents: 0 };
     this.ents.set(body.handle, e);
     if (e.counted) this.stats.total++;
     if (single && !all && !o.keep) { this.debris.push(e); this.trim(); }
@@ -213,16 +213,17 @@ export class World {
   }
 
   // Apply damage J (N s) at a world point. Returns true if something broke.
-  damage(e, point, J, dir, { all = false } = {}) {
+  damage(e, point, J, dir, { all = false, contact = false } = {}) {
+    const dentJ = contact ? Math.max(14, e.mass * 3) : 14;
     if (e.dead) return false;
     const t = e.tune, def = e.def;
     if (e.explosive) {
-      e.hp -= J; if (t.dent !== false && J > 14) this.dent(e, point, dir, J);
+      e.hp -= J; if (t.dent !== false && J > dentJ) this.dent(e, point, dir, J);
       if (e.hp <= 0 && e.fuse == null) { e.fuse = this.time + 0.06 + Math.random() * 0.22; this.fuses.push(e); }
       return false;
     }
     if (t.jet && !e.jet && J > 30) { e.jet = 2.4; this.jets.push(e); this.fx.audio.hiss?.(point); }
-    if (!all && !isFinite(t.tough)) { if (t.dent && J > 14) this.dent(e, point, dir, J); return false; }
+    if (!all && !isFinite(t.tough)) { if (t.dent && J > dentJ) this.dent(e, point, dir, J); return false; }
     if (e.pcs.length === 1) return false;
     const hit = this.toLocal(e, point, new THREE.Vector3());
     const parts = new Map(); for (const i of e.pcs) { const k = def.pieces[i].part; let a = parts.get(k); if (!a) parts.set(k, a = []); a.push(i); }
@@ -297,7 +298,7 @@ export class World {
     const prev = this.active; this.active = [];
     w.forEachActiveRigidBody((b) => { const e = this.ents.get(b.handle); if (e) { e.p0.copy(e.p1); e.q0.copy(e.q1); } });
     w.step(this.events);
-    w.forEachActiveRigidBody((b) => { const e = this.ents.get(b.handle); if (!e) return; const t = b.translation(), r = b.rotation(); e.p1.set(t.x, t.y, t.z); e.q1.set(r.x, r.y, r.z, r.w); e.tick = this.tickId; this.active.push(e); });
+    w.forEachActiveRigidBody((b) => { const e = this.ents.get(b.handle); if (!e) return; const t = b.translation(), r = b.rotation(); e.p1.set(t.x, t.y, t.z); e.q1.set(r.x, r.y, r.z, r.w); e.tick = this.tickId; e.sp1 = e.sp; e.sp = e.p0.distanceTo(e.p1) / this.h; this.active.push(e); });
     for (const e of prev) if (e.tick !== this.tickId && !e.dead) { e.obj.position.copy(e.p1); e.obj.quaternion.copy(e.q1); e.obj.updateMatrix(); }
     this.events.drainContactForceEvents((ev) => {
       const c1 = w.getCollider(ev.collider1()), c2 = w.getCollider(ev.collider2()); if (!c1 || !c2) return;
@@ -307,12 +308,14 @@ export class World {
     for (const [e, Jraw, ca, cb, other] of this.queue) {
       if (e.dead || (other && other.dead)) continue;
       const J = Jraw - 3 * e.mass * G * this.h; if (J <= 0) continue;
+      // resting and settling contacts are not impacts: something has to be moving
+      const moving = Math.max(e.tick >= this.tickId - 1 ? Math.max(e.sp, e.sp1) : 0, other && other.tick >= this.tickId - 1 ? Math.max(other.sp, other.sp1) : 0); if (moving < 1.0) continue;
       let pt = null; try { const c = ca.contactCollider(cb, 0.15); if (c) pt = v2.set(c.point1.x, c.point1.y, c.point1.z); } catch { /* shapes without a contact routine */ }
       const pos = this.position(e, v3); if (!pt || pt.distanceTo(pos) > e.radius * 1.5 + 0.2) pt = v2.copy(pos);
       const dir = new THREE.Vector3().subVectors(pos, pt); if (dir.lengthSq() < 1e-6) dir.set(0, 1, 0); dir.normalize();
       const point = pt.clone();
-      if (this.time < 2.5 || this.time < e.immune || e.held || !this.damage(e, point, J * 0.8, dir)) {
-        if (this.time > 2.5 && this.time - this.lastSound > 0.03 && J > e.mass * 0.9) { this.lastSound = this.time; this.fx.audio.impact(e.sound, Math.min(1, J / (e.mass * 6 + 4)), point); if (J > 12) this.fx.dust(point, 2, [0.6, 0.58, 0.54], 0.2); }
+      if (this.time < 0.3 || this.time < e.immune || e.held || !this.damage(e, point, J * 0.8, dir, { contact: true })) {
+        if (this.time > 0.3 && this.time - this.lastSound > 0.03 && J > e.mass * 0.9) { this.lastSound = this.time; this.fx.audio.impact(e.sound, Math.min(1, J / (e.mass * 6 + 4)), point); if (J > 12) this.fx.dust(point, 2, [0.6, 0.58, 0.54], 0.2); }
       }
     }
     this.queue.length = 0;
@@ -327,6 +330,18 @@ export class World {
       }
       this.jets = this.jets.filter((e) => !e.dead && e.jet > 0);
     }
+  }
+
+  // Let a freshly laid-out room come to rest before anyone sees it, then put everything to sleep where it lies.
+  settle(steps = 200) {
+    for (let i = 0; i < steps; i++) this.world.step();
+    for (const e of this.ents.values()) {
+      const b = e.body, t = b.translation(), r = b.rotation();
+      e.p0.set(t.x, t.y, t.z); e.p1.copy(e.p0); e.q0.set(r.x, r.y, r.z, r.w); e.q1.copy(e.q0); e.sp = e.sp1 = 0;
+      e.obj.position.copy(e.p1); e.obj.quaternion.copy(e.q1); e.obj.updateMatrix();
+      if (e.kind !== 'lamp') { b.setLinvel({ x: 0, y: 0, z: 0 }, false); b.setAngvel({ x: 0, y: 0, z: 0 }, false); b.sleep(); }
+    }
+    this.active = [];
   }
 
   // draw state: interpolate moving bodies between the last two physics steps

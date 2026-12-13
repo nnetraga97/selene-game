@@ -5,6 +5,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 export async function loadModel(urls = ['./tiger.web.glb', './tiger.glb']) {
   const loader = new GLTFLoader();
   loader.setMeshoptDecoder(MeshoptDecoder);
+  if (document.querySelector('meta[name="model-wrapped"]')) urls = [];        // staged build: only the wrapped copy exists
   for (const url of urls) {
     try {
       const r = await fetch(url);
