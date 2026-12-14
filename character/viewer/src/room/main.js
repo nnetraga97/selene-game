@@ -16,6 +16,7 @@ import { Player } from './player.js';
 import { Input } from './input.js';
 import { buildHideout } from './hideout.js';
 import { buildHub } from './hub.js';
+import { InkPass } from './ink.js';
 
 const q = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
@@ -28,9 +29,9 @@ const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'h
 let pixelRatio = Math.min(devicePixelRatio, quality === 'low' ? 1.25 : 1.5);
 renderer.setPixelRatio(pixelRatio); renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-renderer.toneMapping = THREE.NeutralToneMapping; renderer.toneMappingExposure = 1.05;
+renderer.toneMapping = THREE.NeutralToneMapping; renderer.toneMappingExposure = 0.92;
 document.body.insertBefore(renderer.domElement, document.body.firstChild);
-const scene = new THREE.Scene(); scene.background = new THREE.Color(0x14181b); scene.fog = new THREE.FogExp2(0x1d2327, 0.03);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x14181b); scene.fog = new THREE.FogExp2(0x1a2430, 0.026);
 const camera = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, 0.08, 60);
 
 say('Loading physics…'); await RAPIER.init();
@@ -66,18 +67,25 @@ world.onDetonate = (p) => { const d = p.distanceTo(player.pos); fx.shake(Math.ma
 const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: quality === 'low' ? 0 : 4 }));
 composer.setPixelRatio(pixelRatio); composer.setSize(innerWidth, innerHeight);
 composer.addPass(new RenderPass(scene, camera));
+const bufW = () => Math.round(innerWidth * pixelRatio), bufH = () => Math.round(innerHeight * pixelRatio);
+const ink = new InkPass(scene, camera, bufW(), bufH());
+composer.addPass(ink);
 let gtao = null;
-if (quality === 'high' && !q.has('noao')) { gtao = new GTAOPass(scene, camera, innerWidth, innerHeight); gtao.blendIntensity = 0.85; gtao.updateGtaoMaterial({ radius: 0.45, distanceExponent: 1.2, thickness: 1.2, scale: 1.1, samples: 8 }); composer.addPass(gtao); }
+if (quality === 'high' && !q.has('noao')) { gtao = new GTAOPass(scene, camera, innerWidth, innerHeight);
+  // it reads the ink pass's normal + depth buffer instead of drawing the room a second time
+  gtao._renderGBuffer = false; gtao.depthTexture = ink.depthTexture; gtao.normalTexture = ink.normalTexture; for (const m of [gtao.gtaoMaterial, gtao.pdMaterial]) { m.uniforms.tNormal.value = ink.normalTexture; m.uniforms.tDepth.value = ink.depthTexture; }
+  gtao.blendIntensity = 0.85; gtao.updateGtaoMaterial({ radius: 0.45, distanceExponent: 1.2, thickness: 1.2, scale: 1.1, samples: 8 }); composer.addPass(gtao); }
 const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.3, 0.55, 0.95); composer.addPass(bloom);
 composer.addPass(new OutputPass());
 const grade = new ShaderPass({ uniforms: { tDiffuse: { value: null }, uT: { value: 0 }, uHit: { value: 0 } },
   vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
-  fragmentShader: 'uniform sampler2D tDiffuse; uniform float uT; uniform float uHit; varying vec2 vUv; void main(){ vec2 d=vUv-0.5; float r=length(d); vec2 o=d*r*uHit*0.011; vec4 c=vec4(texture2D(tDiffuse,vUv+o).r,texture2D(tDiffuse,vUv).g,texture2D(tDiffuse,vUv-o).b,1.0); c.rgb*=mix(0.6,1.0,smoothstep(0.86,0.28,r)); float n=fract(sin(dot(vUv*vec2(1733.0,977.0)+uT,vec2(12.9898,78.233)))*43758.5453); c.rgb+=(n-0.5)*0.022; gl_FragColor=c; }' });
+  fragmentShader: 'uniform sampler2D tDiffuse; uniform float uT; uniform float uHit; varying vec2 vUv; void main(){ vec2 d=vUv-0.5; float r=length(d); vec2 o=d*r*uHit*0.011; vec4 c=vec4(texture2D(tDiffuse,vUv+o).r,texture2D(tDiffuse,vUv).g,texture2D(tDiffuse,vUv-o).b,1.0); float lu=dot(c.rgb,vec3(0.3,0.59,0.11)); c.rgb=mix(vec3(lu),c.rgb,1.12); c.rgb*=mix(vec3(0.86,0.97,1.1),vec3(1.06,1.0,0.92),smoothstep(0.12,0.7,lu)); c.rgb=mix(c.rgb,c.rgb*c.rgb*(3.0-2.0*c.rgb),0.35); c.rgb*=mix(0.62,1.0,smoothstep(0.86,0.28,r)); float n=fract(sin(dot(vUv*vec2(1733.0,977.0)+uT,vec2(12.9898,78.233)))*43758.5453); c.rgb+=(n-0.5)*0.022; gl_FragColor=c; }' });
 composer.addPass(grade);
 
 // camera rig
-const cam = { yaw: 0, pitch: 0.2, dist: 3.5, pos: new THREE.Vector3(level.spawn.x, 1.45, level.spawn.z), fwd: new THREE.Vector3(), t: 0 };
+const cam = { yaw: 0, pitch: 0.1, dist: 3.5, pos: new THREE.Vector3(level.spawn.x, 1.45, level.spawn.z), fwd: new THREE.Vector3(), t: 0 };
 const tv = new THREE.Vector3(), tv2 = new THREE.Vector3(), tv3 = new THREE.Vector3();
+const CAM_BALL = new RAPIER.Ball(0.24), CAM_ROT = { x: 0, y: 0, z: 0, w: 1 };
 function updateCamera(dt, real) {
   const l = input.look(); cam.yaw -= l.x * 0.0024; cam.pitch = THREE.MathUtils.clamp(cam.pitch + l.y * 0.002, -0.55, 1.15); cam.dist = THREE.MathUtils.clamp(cam.dist + l.zoom * 0.35, 1.8, 5.5);
   const cp = Math.cos(cam.pitch); cam.fwd.set(-Math.sin(cam.yaw) * cp, -Math.sin(cam.pitch), -Math.cos(cam.yaw) * cp);
@@ -85,8 +93,9 @@ function updateCamera(dt, real) {
   const target = tv2.copy(gltf.scene.position); target.y += 1.42; target.addScaledVector(right, 0.34);
   cam.pos.lerp(target, 1 - Math.exp(-real * 16));
   let d = cam.dist; const dir = tv3.copy(cam.fwd).multiplyScalar(-1);
-  const hit = world.world.castRay(new RAPIER.Ray(cam.pos, dir), d + 0.3, true, RAPIER.QueryFilterFlags.ONLY_FIXED);
-  if (hit) d = Math.max(0.5, Math.min(d, (hit.timeOfImpact ?? hit.toi) - 0.25));
+  // a ball swept back from the shoulder, against walls and fixtures only: the lens never sits inside a pillar or peeks through a wall
+  const hit = world.world.castShape(cam.pos, CAM_ROT, dir, CAM_BALL, 0, d, true, undefined, (15 << 16) | 1);
+  if (hit) d = Math.max(0.45, Math.min(d, (hit.time_of_impact ?? hit.toi ?? d) - 0.05));
   camera.position.copy(cam.pos).addScaledVector(dir, d);
   gltf.scene.visible = d > 0.7;                                   // squeezed against a wall: do not fill the screen with his back
   cam.t += real; const s = fx.trauma * fx.trauma;
@@ -104,7 +113,7 @@ function marker() {
 }
 function reset() { world.clear(); for (const d of fx.decals) d.visible = false; level.populate(); hideout.populate(); hub.populate(); world.settle(); player.reset(); player.over = false; }
 let shown = '';
-function hud() { const s = `${world.stats.wrecked} / ${world.stats.total}`; if (s !== shown) { shown = s; $('score').textContent = s; $('sub').textContent = world.stats.wrecked >= world.stats.total && world.stats.total ? 'everything wrecked — press R' : 'objects wrecked'; $('bar').style.transform = `scaleX(${world.stats.total ? world.stats.wrecked / world.stats.total : 0})`; } }
+function hud() { const s = `${world.stats.wrecked} / ${world.stats.total}`; if (s !== shown) { shown = s; $('score').textContent = s; $('sub').textContent = world.stats.wrecked >= world.stats.total && world.stats.total ? '· all of it, R resets' : 'wrecked'; $('bar').style.transform = `scaleX(${world.stats.total ? world.stats.wrecked / world.stats.total : 0})`; } }
 
 // viewing mode: the room holds still and the camera flies free
 const photo = { on: false, pos: new THREE.Vector3(), yaw: 0, pitch: 0, fov: 58 };
@@ -132,7 +141,7 @@ function step(real) {
   input.poll(real);
   if (input.take('photo')) togglePhoto();
   if (photo.on) { photoStep(real); return; }
-  if (input.take('tasks')) $('ui').classList.toggle(innerWidth <= 700 ? 'showtasks' : 'notasks');
+  if (input.take('tasks')) { $('ui').classList.toggle('alltasks'); if (innerWidth <= 700) $('ui').classList.toggle('showtasks'); }
   if (input.take('reset')) reset();
   if (input.take('help')) $('ui').classList.toggle('nohelp');
   const dt = real * fx.timeScale; simTime += dt;

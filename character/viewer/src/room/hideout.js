@@ -26,7 +26,7 @@ export function buildHideout({ scene, camera, renderer, world, assets, fx, level
   const done = new Set(); try { for (const k of JSON.parse(localStorage.getItem(KEY) || '[]')) done.add(k); } catch { /* storage not available here */ }
   const rows = {};
   for (const [k, text] of TASKS) { const li = document.createElement('li'); li.textContent = text; if (done.has(k)) li.className = 'done'; ui.tasks.appendChild(li); rows[k] = li; }
-  const count = () => { ui.count.textContent = `${done.size} / ${TASKS.length}`; }; count();
+  const count = () => { ui.count.textContent = `${done.size} / ${TASKS.length}`; let first = true; for (const [k] of TASKS) { const nx = first && !done.has(k); rows[k].classList.toggle('next', nx); if (nx) first = false; } }; count();
   let toastT = 0;
   function toast(text, gold = false) { ui.toast.textContent = text; ui.toast.className = gold ? 'on gold' : 'on'; toastT = 3.2; }
   function complete(k) {
@@ -97,7 +97,7 @@ export function buildHideout({ scene, camera, renderer, world, assets, fx, level
     const seg = 28, rings = 9, pos = [], uv = [], idx = [];
     const hgt = (r, a) => 0.52 * Math.pow(Math.cos(Math.min(1, r) * H), 1.5) * (1 + 0.12 * Math.sin(a * 3 + 1) + 0.08 * Math.sin(a * 7));
     for (let j = 0; j <= rings; j++) for (let i = 0; i <= seg; i++) { const r = j / rings, a = i / seg * Math.PI * 2, rr = r * MR * (1 + 0.1 * Math.sin(a * 2.3) + 0.06 * Math.sin(a * 5)); pos.push(Math.cos(a) * rr, hgt(r, a), Math.sin(a) * rr); uv.push(Math.cos(a) * rr * 0.6, Math.sin(a) * rr * 0.6); }
-    for (let j = 0; j < rings; j++) for (let i = 0; i < seg; i++) { const a = j * (seg + 1) + i, b = a + seg + 1; idx.push(a, b, a + 1, a + 1, b, b + 1); }
+    for (let j = 0; j < rings; j++) for (let i = 0; i < seg; i++) { const a = j * (seg + 1) + i, b = a + seg + 1; idx.push(a, a + 1, b, a + 1, b + 1, b); }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
     const sm = assets.pbr({ d: 'x_snow_d.webp', n: 'x_snow_n.webp', a: 'x_snow_a.webp' }, { env: 0.6 }); sm.color.setRGB(1.25, 1.3, 1.4); sm.metalnessMap = null; sm.metalness = 0;
     for (const [x, z, s] of [[MX, MZ, 1], [MX + 1.5, MZ + 0.9, 0.42], [MX - 1.3, MZ - 1.0, 0.36], [RX0 + 0.7, RZ0 + 0.7, 0.6]]) { const m = new THREE.Mesh(g, sm); m.position.set(x, 0, z); m.scale.setScalar(s); m.rotation.y = x; m.receiveShadow = true; scene.add(m); }
@@ -109,9 +109,10 @@ export function buildHideout({ scene, camera, renderer, world, assets, fx, level
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('aS', new THREE.BufferAttribute(s, 1)); const p = new THREE.Points(g, flakeMat); p.frustumCulled = false; p.renderOrder = 9; scene.add(p); }
 
   // ---- range: fixed installations --------------------------------------------------------------------------
+  { const f1 = new THREE.PointLight(0xb9d4ff, 16, 14, 1.5); f1.position.set(11.6, 4.5, -1.6); scene.add(f1); const f2 = new THREE.PointLight(0xffc890, 9, 9, 1.6); f2.position.set(10.8, 2.6, -4.4); scene.add(f2); }   // the range is a workspace: an even cool wash, a warm key on the dummies
   // scoreboard
-  const bc = document.createElement('canvas'); bc.width = 512; bc.height = 256; const bg = bc.getContext('2d'), btex = new THREE.CanvasTexture(bc); btex.colorSpace = THREE.SRGBColorSpace;
-  { const m = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 1.2), new THREE.MeshBasicMaterial({ map: btex })); m.position.set(RX0 + 2.3, 2.5, RZ0 + 0.02); scene.add(m);
+  const bc = document.createElement('canvas'); bc.width = 512; bc.height = 256; const bg = bc.getContext('2d'), btex = new THREE.CanvasTexture(bc); btex.colorSpace = THREE.SRGBColorSpace; btex.anisotropy = 8;
+  { const m = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 1.2), new THREE.MeshBasicMaterial({ map: btex })); m.position.set(RX0 + 2.3, 2.5, RZ0 + 0.026); scene.add(m);
     const fr = new THREE.Mesh(new THREE.BoxGeometry(2.52, 1.32, 0.04), level.roomMats.steel); fr.position.set(RX0 + 2.3, 2.5, RZ0 + 0.0); scene.add(fr); }
   const S = { last: 0, total: 0, best3: 0, hits: [], round: 1, left: 0, juggle: 0, bestJ: 0, dirty: true, gifts: 0 };
   function drawBoard() {
@@ -152,8 +153,13 @@ export function buildHideout({ scene, camera, renderer, world, assets, fx, level
   // targets: slots on the walls and under the trusses
   const SLOTS = [[RX1 - 0.02, 1.35, -3.6, -1, 0], [RX1 - 0.02, 1.5, -1.3, -1, 0], [RX1 - 0.02, 1.3, 0.9, -1, 0], [RX1 - 0.02, 4.0, -1.6, -1, 0], [RX1 - 0.02, 3.9, 0.7, -1, 0],
     [12.6, 3.5, 0.0, -1, 0], [11.4, 3.4, -3.6, -1, 0], [RX0 + 4.4, 2.3, RZ1 - 0.02, 0, -1], [RX1 - 0.7, 1.5, RZ0 + 0.02, 0, 1]];
+  // painted face on both sides and a rim, so a raised target reads as a target from anywhere in the room
+  const tgGeo = new THREE.CircleGeometry(0.285, 40), tgRim = new THREE.TorusGeometry(0.292, 0.016, 8, 40);
+  const tgMat = (() => { const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d');
+    for (const [r, col] of [[128, '#e9e1cc'], [118, '#c8322c'], [90, '#e9e1cc'], [62, '#c8322c'], [34, '#f0b93a']]) { x.fillStyle = col; x.beginPath(); x.arc(128, 128, r, 0, 7); x.fill(); }
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; const mm = assets.ink(new THREE.MeshStandardMaterial({ map: t, roughness: 0.8, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.35 })); mm.userData.band = 0.3; return mm; })();
   const targets = SLOTS.map(([x, y, z, nx, nz]) => { const g = new THREE.Group(); g.position.set(x, y, z); g.quaternion.setFromUnitVectors(ZP, new THREE.Vector3(nx, 0, nz)); scene.add(g);
-    const m = propMesh('target', g); m.position.z = 0.1; const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, y > 3 && nx && x < RX1 - 1 ? 0.9 : 0.1, 6), level.roomMats.steel); if (y > 3 && x < RX1 - 1) arm.position.set(0, 0.6, 0.09); else { arm.rotation.x = H; arm.position.z = 0.05; } g.add(arm);
+    const m = propMesh('target', g); m.position.z = 0.1; { const f = new THREE.Mesh(tgGeo, tgMat); f.position.z = 0.016; m.add(f); const b2 = new THREE.Mesh(tgGeo, tgMat); b2.position.z = -0.016; b2.rotation.y = Math.PI; m.add(b2); const rim = new THREE.Mesh(tgRim, level.roomMats.steel); m.add(rim); } const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, y > 3 && nx && x < RX1 - 1 ? 0.9 : 0.1, 6), level.roomMats.steel); if (y > 3 && x < RX1 - 1) arm.position.set(0, 0.6, 0.09); else { arm.rotation.x = H; arm.position.z = 0.05; } g.add(arm);
     return { g, m, up: false, k: 0, e: null, pos: new THREE.Vector3(x + nx * 0.1, y, z + nz * 0.1) }; });
   let roundT = 0;
   function raise(n) {
@@ -209,10 +215,10 @@ export function buildHideout({ scene, camera, renderer, world, assets, fx, level
     world.addProxy({ pos: new THREE.Vector3(MACH.x, 0.62, MACH.z), half: [0.26, 0.62, 0.34], kind: 'switch', sound: 'metal', onHit: (J, p, d, o) => { if (J < 8 || o.contact || time - (S.swT || -9) < 0.5) return; S.swT = time; player.over = !player.over; fx.flash(lamp.position.clone(), player.over ? 0x60ff80 : 0xff4030, 10, 0.4); fx.ring(new THREE.Vector3(player.pos.x, player.pos.y - player.cy + 0.06, player.pos.z), 0.2, 1.6, 0.4, 0xb060ff); toast(player.over ? 'Overcharge on · faster attacks, faster legs' : 'Overcharge off'); if (player.over) complete('over'); } });
     world.addProxy({ pos: new THREE.Vector3(MORT.x, 0.6, MORT.z), half: [0.45, 0.6, 0.32], kind: 'mortar', sound: 'wood', onHit: (J) => { if (J < 6 || mortCool > 0) return; mortCool = 3.5; salvo(6); complete('fire'); } });
     raise(3);
-    put('snowman', MX + 1.9, MZ - 1.2, 0, -2.2); put('stove', RX1 - 0.75, 1.0, 0, 0, { counted: false }); put('tyre', 9.0, -1.0, 0, 0, { counted: false });
+    put('snowman', 8.4, 2.2, 0, 2.4); put('stove', RX1 - 0.75, 1.0, 0, 0, { counted: false }); put('tyre', 9.0, -1.0, 0, 0, { counted: false });
     ball = put('football', RX0 + 1.4, 0.4, 0, 0, { counted: false }); ball.onHit = hitBall; ballAir = false; ball.grav = 0.62; ball.body.setGravityScale(0.62, false);
     put('crate_a', 11.4, 1.3, 0, 0.3); put('crate_b', 11.5, 1.3, D.crate_a.size.y, 0.9); put('wine_barrel', 12.6, 1.4, 0, 1); put('drum_red', RX1 - 0.8, -2.2, 0, 0); put('drum_blue', RX1 - 0.9, -4.6, 0, 0, { counted: false });
-    put('pcrate_a', 8.0, -4.9, 0, 0.1); put('pcrate_b', 8.0, -4.9, D.pcrate_a.size.y, 0.3); put('carton', 15.4, 0.2, 0, 0.4); put('jerrycan', 12.2, -1.2, 0, 1.2);
+    put('pcrate_a', 8.0, -4.9, 0, 0.1); put('pcrate_b', 8.0, -4.9, D.pcrate_a.size.y, 0.3); put('carton', 15.4, 0.2, 0, 0.4); put('jerrycan', 12.9, 2.3, 0, 1.2);
     for (const [x, z] of [[9.9, 0.2], [10.9, -1.6], [11.4, 0.1]]) put('snowball', x, z, 0.02, 0, { counted: false });
     // catwalk stock: things to throw
     const cy = CY; put('crate_b', RX1 - 0.6, RZ0 + 0.6, cy, 0.2); put('carton', RX1 - 0.6, RZ0 + 1.3, cy, 0.5); put('pcrate_a', RX1 - 0.55, 1.9, cy, 0); put('vase_b', RX1 - 0.5, -2.4, cy, 0); put('bucket', RX1 - 0.5, 0.2, cy, 0, { counted: false });
@@ -228,10 +234,10 @@ export function buildHideout({ scene, camera, renderer, world, assets, fx, level
     put('crate_mil', duckPos.x, duckPos.z, SY, 0.2, { counted: false }); put('present_d', SX0 + 0.7, SZ0 + 0.6, SY, 0.3); put('present_a', SX0 + 0.75, SZ0 + 0.6, SY + D.present_d.size.y, 1); put('present_c', SX1 - 0.5, SZ1 - 0.5, SY, 0.6);
     put('radio', SX0 + 0.6, SZ1 - 0.5, SY, 2.4, { counted: false }); put('wlantern', SX1 - 0.4, SZ0 + 0.4, SY, 0);
     // lounge
-    put('sofa', FX, FZ - 3.3, 0, Math.PI); put('armchair', FX - 2.1, FZ - 2.2, 0, 2.2); put('armchair', FX + 2.1, FZ - 2.2, 0, -2.2); put('rocker', LX0 + 1.0, LZ1 - 1.2, 0, 2.4);
+    put('sofa', FX, FZ - 3.3, 0, Math.PI); put('armchair', FX - 2.1, FZ - 2.2, 0, 2.2); put('armchair', FX + 2.1, FZ - 2.2, 0, -2.2); put('rocker', LX0 + 1.35, LZ1 - 1.6, 0, 2.4);
     put('gclock', LX0 + 0.35, -0.6, 0, H); put('cabinet', LX1 - 0.65, 1.3, 0, -H); put('drawers', FX + 2.5, LZ1 - 0.35, 0, Math.PI);
     stock('bookshelf', FX - 2.4, LZ1 - 0.35, Math.PI, ['book_a', 'book_b', 'book_c', 'vase_a', 'book_b', 'book_a', 'pot', 'book_c']);
-    onTop('rtable', LX1 - 1.5, LZ0 + 1.5, 0, [[-0.3, 0.1, 'candles'], [0.1, -0.2, 'mclock'], [0.35, 0.25, 'jug'], [-0.1, 0.4, 'book_a'], [0.3, -0.35, 'bottle_a']]);
+    onTop('rtable', LX1 - 1.5, LZ0 + 1.5, 0, [[-0.32, 0.05, 'candles'], [0.05, -0.3, 'mclock'], [0.34, 0.12, 'jug'], [-0.05, 0.36, 'book_a']]);
     put('chair', LX1 - 2.6, LZ0 + 1.4, 0, H); put('stool', LX1 - 1.4, LZ0 + 2.7, 0, 0);
     put('crate_mil', LX1 - 0.7, -4.2, 0, H, { counted: false });
     const my = P.mantel + 0.004, mz = FZ - 0.11; for (const [dx, k] of [[-0.95, 'candles'], [-0.45, 'horse'], [0, 'mclock'], [0.5, 'lantern'], [0.95, 'vase_c']]) put(k, FX + dx, mz, my, 0);
@@ -243,7 +249,7 @@ export function buildHideout({ scene, camera, renderer, world, assets, fx, level
     const cane = (x, z, ry) => world.spawn(D.candy_big, { pos: new THREE.Vector3(x, 0.003, z), quat: new THREE.Quaternion().setFromAxisAngle(UP, ry), keep: true, fixed: true, counted: true });
     const [lz0, lz1] = P.loungeDoor, [dz, dw] = P.door;
     cane(X0 + 0.3, lz0 - 0.32, 0); cane(X0 + 0.3, lz1 + 0.32, Math.PI); cane(X1 - 0.5, dz + dw / 2 + 0.45, H); cane(RX0 + 0.3, dz - dw / 2 - 0.5, -H);
-    put('present_d', 1.3, 3.0, 0, 0.3); put('present_b', 1.35, 3.0, D.present_d.size.y, 1.1); put('present_c', 2.1, 2.7, 0, 0.5); put('present_a', -5.6, -4.2, 0, 0.2);
+    put('present_d', -6.2, -3.7, 0, 0.3); put('present_b', -6.15, -3.7, D.present_d.size.y, 1.1); put('present_c', -6.3, -0.2, 0, 0.5); put('present_a', -5.6, -4.2, 0, 0.2);
     S.dirty = true;
   }
 

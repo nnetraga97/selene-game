@@ -58,6 +58,24 @@ export class Assets {
     return t;
   }
 
+  // the room's shared paint treatment; also used for anything modelled in code so it sits in the same picture
+  ink(m) {
+      m.onBeforeCompile = (sh) => { sh.uniforms.uBand = { value: m.userData.band ?? 0.7 }; sh.fragmentShader = 'uniform float uBand;\n' + sh.fragmentShader
+        .replace('#include <map_fragment>', `#include <map_fragment>
+          #ifdef USE_MAP
+          { vec3 soft = texture2D(map, vMapUv, 3.0).rgb; vec3 k = pow(mix(sampledDiffuseColor.rgb, soft, 0.75), vec3(0.72)); float l = dot(k, vec3(0.3, 0.59, 0.11)); diffuseColor.rgb = mix(vec3(l), k, 1.3) * (diffuseColor.rgb / max(sampledDiffuseColor.rgb, vec3(1e-3))); }
+          #endif`)
+        .replace('#include <lights_fragment_maps>', THREE.ShaderChunk.lights_fragment_maps.replace('vec4 lightMapTexel = texture2D( lightMap, vLightMapUv );',
+          `vec2 lpx = 1.6 / vec2(textureSize(lightMap, 0)); vec4 lightMapTexel = texture2D(lightMap, vLightMapUv) * 0.2;                 // the bake is grainy: a small tent filter takes the speckle out
+           for (int i = 0; i < 8; i++) { float a = float(i) * 0.7854; lightMapTexel += texture2D(lightMap, vLightMapUv + vec2(cos(a), sin(a)) * lpx * (1.0 + float(i & 1))) * 0.1; }`))
+        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(roughnessFactor, 0.9, 0.75);')
+        .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n metalnessFactor *= 0.2;')
+        .replace('#include <opaque_fragment>', `{ vec3 irr = outgoingLight / max(diffuseColor.rgb, vec3(0.03)); float l = max(dot(irr, vec3(0.3, 0.59, 0.11)), 1e-4); float s = log2(l) * 1.35 + 0.5;
+            float qz = floor(s) + smoothstep(0.3, 0.7, fract(s)); outgoingLight *= mix(1.0, exp2((qz - 0.5) / 1.35) / l, uBand); }
+          #include <opaque_fragment>`); };
+      m.customProgramCacheKey = () => 'ink'; return m;
+  }
+
   // PBR material from a d/n/a(/e) texture set
   pbr(d, { glass = false, normalScale = 1, env = 1 } = {}) {
     const m = new THREE.MeshStandardMaterial({ color: d.d ? 0xffffff : new THREE.Color(...(d.color || [0.6, 0.6, 0.6])), roughness: d.a ? 1 : d.rough ?? 0.7, metalness: d.a ? 1 : d.metal ?? 0 });
@@ -66,6 +84,10 @@ export class Assets {
     if (d.a) { const a = this.tex(d.a); m.roughnessMap = a; m.metalnessMap = a; m.aoMap = a; m.aoMapIntensity = 0.8; }
     if (d.e) { m.emissiveMap = this.tex(d.e, { srgb: true }); m.emissive.set(0xffffff); m.emissiveIntensity = 3; }
     if (d.alpha) { m.alphaTest = 0.5; m.side = THREE.DoubleSide; }
+    // One look for the whole room, matched to the cel-shaded character: scans lose their photo grain (broad, lifted colour),
+    // surfaces go matte, and the light falling on them is stepped into bands instead of a smooth gradient.
+    if (d.alpha) m.userData.noInk = true;
+    if (!(d.glass || glass) && !d.e) { m.normalScale.multiplyScalar(0.35); m.aoMapIntensity *= 0.5; this.ink(m); }
     if (d.glass || glass) { m.transparent = true; m.opacity = 0.42; m.roughness = 0.08; m.metalness = 0; m.roughnessMap = m.metalnessMap = m.aoMap = null; m.depthWrite = false; }
     m.envMapIntensity = env;
     return m;

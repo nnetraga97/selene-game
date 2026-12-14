@@ -51,6 +51,8 @@ export class World {
     this.R = RAPIER; this.scene = scene; this.assets = assets; this.fx = fx; this.maxDebris = maxDebris;
     this.world = new RAPIER.World({ x: 0, y: -G, z: 0 });
     this.h = 1 / 60; this.world.timestep = this.h;
+    // softer contact correction: props that start a few centimetres into each other ease apart instead of being fired across the room
+    this.world.integrationParameters.contact_natural_frequency = 8;
     this.events = new RAPIER.EventQueue(true);
     this.ents = new Map(); this.active = []; this.tickId = 0; this.time = 0;
     this.fixed = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
@@ -359,14 +361,21 @@ export class World {
   }
 
   // Let a freshly laid-out room come to rest before anyone sees it, then put everything to sleep where it lies.
-  settle(steps = 200) {
-    for (let i = 0; i < steps; i++) this.world.step();
-    for (const e of this.ents.values()) {
+  settle(steps = 220) {
+    // overlapping hulls must ease apart, not fire each other across the room: cap every body's speed while the layout settles
+    const calm = (n) => { for (let i = 0; i < n; i++) { this.world.step();
+      for (const e of this.ents.values()) { if (e.kind === 'lamp' || e.proxy) continue; const b = e.body, v = b.linvel(), sp = Math.hypot(v.x, v.y, v.z), w = b.angvel(), ws = Math.hypot(w.x, w.y, w.z);
+        if (sp > 1.2) b.setLinvel({ x: v.x * 1.2 / sp, y: v.y * 1.2 / sp, z: v.z * 1.2 / sp }, false); if (ws > 2.5) b.setAngvel({ x: w.x * 2.5 / ws, y: w.y * 2.5 / ws, z: w.z * 2.5 / ws }, false); } } };
+    // then prove it: run free for a second with nothing able to break; if anything still jumps, let it land and settle again
+    const free = (n) => { let top = 0; for (let i = 0; i < n; i++) { this.world.step(); for (const e of this.ents.values()) { if (e.kind === 'lamp' || e.proxy) continue; const v = e.body.linvel(); top = Math.max(top, Math.hypot(v.x, v.y, v.z)); } } return top; };
+    const rest = () => { for (const e of this.ents.values()) {
       const b = e.body, t = b.translation(), r = b.rotation();
       e.p0.set(t.x, t.y, t.z); e.p1.copy(e.p0); e.q0.set(r.x, r.y, r.z, r.w); e.q1.copy(e.q0); e.sp = e.sp1 = 0;
       e.obj.position.copy(e.p1); e.obj.quaternion.copy(e.q1); e.obj.updateMatrix();
-      if (e.kind !== 'lamp') { b.setLinvel({ x: 0, y: 0, z: 0 }, false); b.setAngvel({ x: 0, y: 0, z: 0 }, false); b.sleep(); }
-    }
+      if (e.kind !== 'lamp') { b.setLinvel({ x: 0, y: 0, z: 0 }, false); b.setAngvel({ x: 0, y: 0, z: 0 }, false); b.sleep(); } } };
+    calm(steps); for (let k = 0; k < 4 && free(70) > 1.6; k++) calm(140);
+    rest(); for (let k = 0; k < 4 && free(30) > 1.6; k++) { calm(140); rest(); }      // being put to sleep and woken must not disturb it either
+    rest();
     this.active = [];
   }
 

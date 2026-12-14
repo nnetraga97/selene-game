@@ -18,7 +18,10 @@ export function buildLevel(scene, world, assets, fx, quality) {
     g.setAttribute('uv', new THREE.BufferAttribute(s.uv, 2)); g.setAttribute('uv1', new THREE.BufferAttribute(s.uv2, 2)); g.setIndex(new THREE.BufferAttribute(s.idx, 1));
     const mat = roomMats[name] = assets.pbr({ d: `${m.tex}_d.webp`, n: `${m.tex}_n.webp`, a: `${m.tex}_a.webp` }, { env: 0.22 });
     mat.lightMap = lightmap; mat.lightMapIntensity = room.lightmap.range; mat.aoMapIntensity = 0.5;
-    if (name === 'floor') { mat.envMapIntensity = 0.5; mat.normalScale.setScalar(1.3); }
+    mat.userData.band = ['plaster', 'roof', 'planks'].includes(name) ? 0.2 : 0.45;       // baked light is grainy: step it gently on the shell, least on plain surfaces
+    if (name === 'floor') { mat.envMapIntensity = 0.3; mat.color.setRGB(0.6, 0.66, 0.74); }
+    if (name === 'brick') mat.color.setRGB(0.86, 0.8, 0.84);
+    if (name === 'concrete') mat.color.setRGB(0.8, 0.82, 0.86);
     if (name === 'roof') mat.side = THREE.DoubleSide;
     if (name === 'woodfloor') { mat.envMapIntensity = 0.45; mat.color.setRGB(0.82, 0.74, 0.66); }
     if (name === 'planks') mat.color.setRGB(0.62, 0.5, 0.42);
@@ -26,7 +29,8 @@ export function buildLevel(scene, world, assets, fx, quality) {
     const mesh = new THREE.Mesh(g, mat); mesh.receiveShadow = true; mesh.castShadow = !['floor', 'roof', 'paint', 'shutter', 'plate'].includes(name);
     mesh.matrixAutoUpdate = false; statics.add(mesh);
   }
-  for (const [cx, cy, cz, hx, hy, hz, , rot] of room.colliders) world.addStatic(hx, hy, hz, cx, cy, cz, rot ? new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), rot) : undefined);
+  for (const [cx, cy0, cz, hx, hy0, hz, , rot] of room.colliders) { let cy = cy0, hy = hy0; if (!rot && Math.abs(cy0 + hy0) < 0.01 && hy0 < 0.5) { hy = 1.5; cy = -1.5; }   // ground slabs are thick so nothing is ever pushed through them
+    world.addStatic(hx, hy, hz, cx, cy, cz, rot ? new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), rot) : undefined); }
 
   // ---- daylight: glazing, skylights -------------------------------------------------------------------
   const paneTex = (() => {
@@ -43,12 +47,12 @@ export function buildLevel(scene, world, assets, fx, quality) {
   const paneMat = new THREE.ShaderMaterial({ fog: false, uniforms: { uT: { value: 0 }, uMap: { value: paneTex }, uSize: { value: new THREE.Vector2(1, 1) } },
     vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
     fragmentShader: `uniform float uT; uniform sampler2D uMap; uniform vec2 uSize; varying vec2 vUv; ${SNOW}
-      void main(){ vec2 m=vUv*uSize; vec3 skyc=mix(vec3(1.0,0.86,0.72),vec3(0.62,0.76,1.0),smoothstep(0.0,0.75,vUv.y))*3.3;
-        float hills=smoothstep(0.02,0.0,vUv.y-0.16-0.05*sin(m.x*1.3)-0.03*sin(m.x*3.1+1.0)); skyc=mix(skyc,vec3(2.3,2.5,2.9),hills);
+      void main(){ vec2 m=vUv*uSize; vec3 skyc=mix(vec3(1.0,0.8,0.62),vec3(0.42,0.6,0.95),smoothstep(0.0,0.8,vUv.y))*1.9;
+        float hills=smoothstep(0.02,0.0,vUv.y-0.16-0.05*sin(m.x*1.3)-0.03*sin(m.x*3.1+1.0)); skyc=mix(skyc,vec3(1.5,1.7,2.1),hills);
         float tr=smoothstep(0.03,0.0,abs(fract(m.x*0.45+0.2)-0.5)-0.02-0.16*max(0.0,0.42-vUv.y))*step(vUv.y,0.42)*step(0.14,vUv.y); skyc=mix(skyc,vec3(0.5,0.62,0.7),tr*0.55);
         float s=flakes(m,uT,5.0,0.55)+flakes(m+3.7,uT,9.0,0.36)*0.7+flakes(m+9.1,uT,15.0,0.24)*0.5; skyc+=vec3(1.6)*s;
         vec2 c=fract(m/vec2(0.725,0.767))-0.5; float frost=smoothstep(0.22,0.5,max(abs(c.x),abs(c.y)))*0.55+smoothstep(0.3,0.0,vUv.y)*0.35;
-        vec3 grime=texture2D(uMap,vUv*vec2(3.0,2.0)).rgb; vec3 col=mix(skyc,vec3(3.1,3.3,3.6),frost)*mix(vec3(1.0),grime,0.45);
+        vec3 grime=texture2D(uMap,vUv*vec2(3.0,2.0)).rgb; vec3 col=mix(skyc,vec3(2.0,2.2,2.5),frost*0.7)*mix(vec3(1.0),grime,0.45);
         gl_FragColor=vec4(col,1.0); }` });
   const panes = [];
   for (const [x, w, y0, y1] of room.windows) { const m = paneMat.clone(); m.uniforms.uMap.value = paneTex; m.uniforms.uSize.value = new THREE.Vector2(w, y1 - y0); panes.push(m); addS(new THREE.PlaneGeometry(w, y1 - y0), m, x, (y0 + y1) / 2, Z0 - 0.17); }
@@ -161,7 +165,7 @@ export function buildLevel(scene, world, assets, fx, quality) {
   const put = (key, x, z, y = 0, ry = 0, o = {}) => {
     const def = P[key]; if (!def) { console.warn('no prop', key); return null; }
     const q = new THREE.Quaternion().setFromAxisAngle(UPV, ry); if (o.tilt) q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(...(o.axis || [1, 0, 0])), o.tilt));
-    return world.spawn(def, { pos: new THREE.Vector3(x, y + 0.003, z), quat: q, counted: o.counted ?? (COUNT.has(def.cls) || !!def.tune.explosive || isFinite(def.tune.tough)), keep: true });
+    return world.spawn(def, { pos: new THREE.Vector3(x, y + 0.003, z), quat: q, counted: o.counted ?? (COUNT.has(def.cls) || !!def.tune.explosive || isFinite(def.tune.tough)), keep: true, immune: 0.8 });
   };
   const top = (key) => P[key].size.y + P[key].min.y;
   // Free resting places inside a shelving unit, found from its real triangles: at a footprint, every vertical
@@ -200,7 +204,7 @@ export function buildLevel(scene, world, assets, fx, quality) {
         for (let tries = 0; tries < items.length; tries++) {
           const item = items[(k + tries) % items.length], d = P[item];
           if (d.size.y + 0.04 > room || Math.max(d.size.x, d.size.z) > Math.min(0.26, def.size.z * 0.9)) continue;
-          put(item, x + lx * c + lz * s, z - lx * s + lz * c, y + 0.006, rr(3)); k++; break;
+          put(item, x + lx * c + lz * s, z - lx * s + lz * c, y + 0.03, rr(3)); k++; break;
         }
       }
     }
@@ -212,7 +216,7 @@ export function buildLevel(scene, world, assets, fx, quality) {
     const def = P[key], c = Math.cos(ry), s = Math.sin(ry);
     for (const [lx, lz, item] of list) {
       const g = gaps(def, lx, lz, 0.05), y = g.length ? g[g.length - 1][0] : def.box.max.y;
-      put(item, x + lx * c + lz * s, z - lx * s + lz * c, y + 0.006, rr(3));
+      put(item, x + lx * c + lz * s, z - lx * s + lz * c, y + 0.03, rr(3));
     }
   }
 
@@ -229,15 +233,15 @@ export function buildLevel(scene, world, assets, fx, quality) {
     put('crate_a', -4.4, -2.2, 0, H + 0.05); put('crate_a', -4.4, -2.75, 0, H - 0.04); put('crate_a', -4.4, -2.5, cA.y, H + 0.2);
     put('crate_b', -4.45, -2.5, cA.y * 2, 0.4); put('crate_b', -1.9, -3.2, 0, 0.5); put('crate_b', -1.95, -3.15, cB.y, 0.9); put('crate_b', -3.0, -2.3, cM.y * 2, -0.3);
     // a tower right in front of the spawn
-    for (let i = 0; i < 4; i++) put('crate_b', -1.25 + rr(0.012), 0.7 + rr(0.012), i * cB.y, i * 0.42);
-    put('crate_a', 1.35, 1.2, 0, 0.5); put('bucket', 0.9, 0.55, 0, 1);
+    for (let i = 0; i < 4; i++) put('crate_b', -1.75 + rr(0.012), -0.9 + rr(0.012), i * cB.y, i * 0.42);
+    put('crate_a', 1.95, -0.2, 0, 0.5); put('bucket', 2.5, 0.5, 0, 1);
     // barrels along the west wall
     const wb = P.wine_barrel.size;
     for (const [x, z] of [[-6.3, 0.1], [-5.5, 0.35], [-6.25, 0.95]]) put('wine_barrel', x, z, 0, rr(3));
     put('wine_barrel', -5.85, 0.5, wb.y, rr(3)); put('bucket', -5.2, 1.3, 0, 2);
     // the table in the middle, set with things that shatter
-    onTop('table', 1.7, -1.3, 0.22, [[-0.38, 0.1, 'vase_a'], [-0.18, -0.14, 'bottle_a'], [0.02, 0.12, 'jug'], [0.2, -0.1, 'vase_b'], [0.38, 0.14, 'bottle_c'], [-0.42, -0.2, 'bottle_b'], [0.42, -0.2, 'pot']]);
-    put('chair', 1.5, -0.45, 0, Math.PI + 0.3); put('chair', 2.6, -1.9, 0, -1.3); put('stool', 0.75, -1.7, 0, 0.4);
+    onTop('table', 3.1, -1.6, 0.22, [[-0.36, 0.08, 'vase_a'], [-0.14, -0.16, 'bottle_a'], [0.06, 0.12, 'jug'], [0.24, -0.14, 'vase_b'], [0.4, 0.1, 'bottle_c']]);
+    put('chair', 2.85, -0.55, 0, Math.PI + 0.3); put('chair', 4.2, -2.3, 0, -1.3); put('stool', 2.0, -2.1, 0, 0.4);
     // break corner by the south wall
     onTop('ptable', 0.9, 4.3, 0.03, [[-0.8, 0.1, 'bottle_b'], [-0.5, -0.2, 'jug'], [0.0, 0.15, 'vase_c'], [0.45, -0.1, 'bottle_a'], [0.85, 0.2, 'can'], [0.2, -0.3, 'ammo']]);
     put('bench', 0.9, 3.35, 0, 0.02); put('pstool', -0.75, 4.35, 0, 0.5); put('chair', 2.55, 4.4, 0, -H); put('schoolchair', -1.9, 3.3, 0, 2.4, { counted: false });
@@ -247,7 +251,7 @@ export function buildLevel(scene, world, assets, fx, quality) {
     // drums and tyres by the loading door
     put('drum_rust', 6.25, 0.95, 0, rr(3)); put('drum_rust', 5.6, 1.25, 0, rr(3));
     const ty = P.tyre.size.y; for (let i = 0; i < 4; i++) put('tyre', 3.1 + rr(0.02), 2.15 + rr(0.02), i * ty, rr(3), { counted: false });
-    put('barrier', 2.9, 0.55, 0, 0.12); put('barrier', -1.6, -4.05, 0, -0.1); put('wetsign', 0.2, -0.3, 0, 0.6, { counted: false });
+    put('barrier', 3.6, 0.9, 0, 0.12); put('barrier', -1.6, -4.05, 0, -0.1); put('wetsign', 2.2, 2.9, 0, 0.6, { counted: false });
     // workshop corner (south-east)
     onTop('mdesk', 5.3, 4.55, Math.PI, [[-0.7, 0, 'toolbox'], [-0.2, 0.1, 'oiltin'], [0.1, -0.1, 'spray'], [0.4, 0.1, 'can'], [0.7, 0, 'bottle_b']]);
     put('mstool', 5.2, 3.7, 0, 0, { counted: false }); onTop('toolcart', 3.55, 4.7, 0.05, [[-0.3, 0, 'oiltin'], [0.05, 0, 'ammo'], [0.3, 0, 'can']], { counted: false });
@@ -287,5 +291,5 @@ export function buildLevel(scene, world, assets, fx, quality) {
       l.spot.intensity = cd(L.pendant_power) * (l.flicker > 0 && Math.sin(time * 70) > 0.2 ? 0.35 : 1);
     }
   }
-  return { populate, update, sun, lamps, spawn: new THREE.Vector3(0.2, 0, 1.9), room, put, onTop, stock, fixture, addS, statics, roomMats, cd, top };
+  return { populate, update, sun, lamps, spawn: new THREE.Vector3(-0.5, 0, 1.0), room, put, onTop, stock, fixture, addS, statics, roomMats, cd, top };
 }
